@@ -326,6 +326,10 @@ test('입찰공고와 사전규격: 일주일 전부터 한 달 전까지 자료
     const bidOlder = await page.textContent('#list details.older-block');
     assert.ok(bidOlder.includes('옛날 공고 열림 용역'), '열린 옛날 공고가 아래에 있어야 함');
     assert.ok(!bidOlder.includes('옛날 공고 닫힘 용역'), '마감된 옛날 공고는 보이면 안 됨');
+    const arrow = await page.evaluate(() => getComputedStyle(document.querySelector('#list details.older-block > summary'), '::before').content);
+    assert.ok(arrow !== 'none' && arrow !== 'normal', '접힌 구역에 화살표가 보여야 함 (눌러도 되는지 알 수 있게)');
+    const keywordArrow = await page.evaluate(() => getComputedStyle(document.querySelector('.keywords > summary'), '::before').content);
+    assert.ok(keywordArrow !== 'none' && keywordArrow !== 'normal', '적용 키워드 보기에도 화살표가 보여야 함');
 
     // 검색하면 아래 구역은 사라지고, 열린 옛날 공고가 위 표에 바로 나옵니다.
     await page.fill('#search', '옛날 공고 열림');

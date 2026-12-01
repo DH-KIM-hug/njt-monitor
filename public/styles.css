@@ -724,9 +724,11 @@ a {
 }
 
 .keywords > summary {
-  display: inline-flex;
-  align-items: center;
+  position: relative;
+  display: block;
+  list-style: none;
   min-height: 40px;
+  padding: 9px 0 9px 30px;
   font-weight: 600;
   color: var(--ink-soft);
   cursor: pointer;
@@ -974,10 +976,11 @@ a {
 }
 
 .older-block > summary {
-  display: flex;
-  align-items: center;
+  position: relative;
+  display: block;
+  list-style: none;
   min-height: 44px;
-  padding: 10px 14px;
+  padding: 10px 14px 10px 36px;
   font-weight: 600;
   color: var(--ink-soft);
   cursor: pointer;
@@ -985,6 +988,31 @@ a {
 
 .older-block[open] > summary {
   border-bottom: 1px solid var(--line);
+}
+
+/* 접히는 구역의 화살표: 브라우저 기본 화살표는 display 값에 따라 사라지므로 직접 그립니다 */
+.keywords > summary::-webkit-details-marker,
+.older-block > summary::-webkit-details-marker {
+  display: none;
+}
+
+.keywords > summary::before,
+.older-block > summary::before {
+  content: "";
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-75%) rotate(-45deg);
+  transition: transform 150ms ease-out;
+}
+
+.keywords[open] > summary::before,
+.older-block[open] > summary::before {
+  transform: translateY(-25%) rotate(45deg);
 }
 
 .older-block > .muted {
