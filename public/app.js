@@ -110,11 +110,17 @@ function fmtDay(iso) {
   return Number.isNaN(t) ? '알 수 없음' : KST_DAY.format(new Date(t));
 }
 
-/** 'YYYYMMDD' → 'YYYY-MM-DD' */
-function fmtYmd(value) {
-  return typeof value === 'string' && /^\d{8}$/.test(value)
-    ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
-    : NONE;
+/** 'YYYYMMDD'(한국 날짜) → 표와 같은 '2026. 11. 25.' 형식 */
+function fmtYmdDay(value) {
+  if (typeof value !== 'string' || !/^\d{8}$/.test(value)) return NONE;
+  return fmtDay(`${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}T00:00:00+09:00`);
+}
+
+/** 'YYYY-MM'(발주 예정월) → '2026. 12.' 형식 */
+function fmtYm(value) {
+  return typeof value === 'string' && /^\d{4}-\d{2}$/.test(value)
+    ? `${value.slice(0, 4)}. ${value.slice(5, 7)}.`
+    : text(value);
 }
 
 function passedText(value) {
@@ -347,7 +353,7 @@ const COLUMNS = {
   orderplans: [
     ['사업명', (x) => nameBlock(x.name, null, x.id)],
     ['발주기관', (x) => text(x.orderInstt)],
-    ['발주 예정', (x) => text(x.orderYm)],
+    ['발주 예정', (x) => fmtYm(x.orderYm)],
     ['금액', (x) => fmtMoney(x.budget)],
     ['계약 방식', (x) => oneLine([x.contractMethod, x.procurementMethod])],
     ['게시일', (x) => fmtDay(x.postedAt)],
@@ -404,7 +410,7 @@ function renderTabInfo() {
   const tabStatus = state.status && state.status.tabs ? state.status.tabs[tab] : null;
   const stateKey = tabStatus ? tabStatus.state : 'never';
   const bar = el('div', { className: 'info-bar' }, [
-    infoItem('수집 기간', dataset ? `${fmtYmd(dataset.startDate)} ~ ${fmtYmd(dataset.endDate)}` : NONE),
+    infoItem('수집 기간', dataset ? `${fmtYmdDay(dataset.startDate)} ~ ${fmtYmdDay(dataset.endDate)}` : NONE),
     infoItem('마지막 성공', dataset ? fmtDateTime(dataset.fetchedAt) : NONE),
     infoItem('상태', el('span', { className: `state-badge state-${stateKey}` }, STATE_TEXT[stateKey] || NONE)),
   ]);

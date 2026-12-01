@@ -405,11 +405,51 @@ test('화면 색: 수집 중인 새로고침 단추는 커서를 올려도 파�
     const backgroundImage = () => refresh.evaluate((el) => getComputedStyle(el).backgroundImage);
     await hoverRefresh();
     assert.equal(await backgroundImage(), 'none', '수집 중 단추는 커서를 올려도 그라데이션으로 바뀌지 않아야 함');
+    assert.equal(await refresh.evaluate((el) => getComputedStyle(el).color), 'rgb(30, 58, 138)', '비활성 단추의 글자는 연한 파랑 바탕에서 읽혀야 함');
     await page.evaluate(() => {
       document.getElementById('refresh-btn').disabled = false;
     });
     await hoverRefresh();
     assert.match(await backgroundImage(), /linear-gradient/, '활성 단추는 커서를 올리면 그라데이션으로 바뀌어야 함');
+
+    // 입력 칸과 스위치 꺼짐 색은 옅은 바탕에서도 3:1 이상이어야 합니다 (#7c8494)
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.switch-track')).backgroundColor),
+      'rgb(124, 132, 148)',
+      '스위치 꺼짐 색은 3:1 이상 대비여야 함',
+    );
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.getElementById('search')).borderTopColor),
+      'rgb(124, 132, 148)',
+      '검색창 테두리는 3:1 이상 대비여야 함',
+    );
+    // 헤더 아래 선은 한 줄이어야 합니다 (그림자로 한 번 더 그리지 않음)
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.site-header')).boxShadow),
+      'none',
+      '헤더 아래 선은 한 줄이어야 함',
+    );
+    // 첫 요약 카드 띠는 선택 탭과 다른 종류 색이어야 합니다
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.querySelector('.card[data-kind="count"]'), '::before').backgroundColor),
+      'rgb(124, 58, 237)',
+      '첫 요약 카드 띠는 종류 색이어야 함',
+    );
+    // 종료 단추: 비활성일 때 커서를 올려도 글자색이 바뀌지 않아야 합니다
+    await page.evaluate(() => {
+      const b = document.getElementById('shutdown-btn');
+      b.hidden = false;
+      b.disabled = true;
+    });
+    const shutdown = page.locator('#shutdown-btn');
+    const shutdownBox = await shutdown.boundingBox();
+    await page.mouse.move(0, 0);
+    await page.mouse.move(shutdownBox.x + shutdownBox.width / 2, shutdownBox.y + shutdownBox.height / 2);
+    assert.equal(
+      await shutdown.evaluate((el) => getComputedStyle(el).color),
+      'rgb(156, 163, 175)',
+      '비활성 종료 단추는 커서를 올려도 흐린 글자색이어야 함',
+    );
   } finally {
     if (browser) await browser.close();
     server.close();
