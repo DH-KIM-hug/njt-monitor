@@ -373,7 +373,7 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
     window.__panelMotion = 0;
     const original = Element.prototype.animate;
     Element.prototype.animate = function animate(...args) {
-      if (this.id === 'panel') window.__panelMotion += 1;
+      if (['tab-info', 'summary', 'list'].includes(this.id)) window.__panelMotion += 1;
       return original.apply(this, args);
     };
   }`;
@@ -424,6 +424,8 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
     await calm.click('#tab-bids');
     await calm.waitForSelector('#list tbody tr.item-row');
     assert.equal(await calm.evaluate(() => window.__panelMotion), 0, '움직임 줄이기 설정에서는 패널이 움직이지 않아야 함');
+    const tabDuration = await calm.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#tab-bids'), '::after').transitionDuration));
+    assert.ok(tabDuration < 0.001, '움직임 줄이기 설정에서는 밑줄 전환도 꺼져야 함');
     await calm.close();
 
     // 5. 참여업체를 펼치면 같은 단추에 포커스가 남습니다.
@@ -440,10 +442,19 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
     assert.deepEqual(focused, { action: 'toggle', id: toggleId }, '펼친 뒤에도 같은 단추에 포커스가 있어야 함');
 
     // 6. 업체 이력을 열면 제목으로 포커스를 옮깁니다.
-    await page.locator('#list [data-action="company"]').first().click();
+    const companyButton = page.locator('#list [data-action="company"]').first();
+    const companyName = await companyButton.getAttribute('data-name');
+    await companyButton.click();
     await page.waitForSelector('#company:not([hidden])');
     const onHeading = await page.evaluate(() => document.activeElement.tagName === 'H2' && Boolean(document.activeElement.closest('#company')));
     assert.equal(onHeading, true, '업체 이력 제목에 포커스가 있어야 함');
+    // 닫으면 열었던 업체 단추로 돌아갑니다.
+    await page.click('#company [data-action="close-company"]');
+    const back = await page.evaluate(() => ({
+      action: document.activeElement.getAttribute('data-action'),
+      name: document.activeElement.getAttribute('data-name'),
+    }));
+    assert.deepEqual(back, { action: 'company', name: companyName }, '업체 이력을 닫으면 열었던 단추에 포커스가 있어야 함');
     assert.deepEqual(errors, []);
   } finally {
     if (browser) await browser.close();

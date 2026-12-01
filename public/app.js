@@ -663,13 +663,14 @@ async function pollStatusOnce() {
       stopPolling();
       if (changed) setGlobal(resultMessage());
     }
-    render();
+    if (changed) keepFocus(() => render());
+    else renderHeader();
   } catch {
     // 한 번 실패해도 멈춘 상태로 두지 않습니다. 버튼을 풀고, 다시 눌러 확인할 수 있게 합니다.
     stopPolling();
     state.running = false;
     setGlobal('상태를 가져오지 못했습니다. 잠시 후 새로고침을 눌러 다시 확인하세요.');
-    render();
+    keepFocus(() => render());
   }
 }
 
@@ -702,7 +703,7 @@ async function checkStaticUpdate() {
     if (meta) state.meta = meta;
     await loadDatasets();
     renderHeader();
-    render();
+    keepFocus(() => render());
     setGlobal(`새 자료를 반영했습니다. (확인 시각 ${fmtDateTime(new Date().toISOString())})`);
   } catch {
     // 일시적인 네트워크 오류는 다음 주기에 다시 확인합니다.
@@ -765,6 +766,9 @@ async function shutdown() {
 
 const REDUCE_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 
+/** 움직임을 넣는 영역. 패널 전체가 아니라 내용만 움직여서, 방금 누른 검색창과 정렬 칸은 흐려지지 않습니다. */
+const MOTION_TARGETS = ['tab-info', 'summary', 'list'];
+
 function reduceMotion() {
   return Boolean(REDUCE_MOTION && REDUCE_MOTION.matches);
 }
@@ -772,13 +776,16 @@ function reduceMotion() {
 /** 탭, 정렬, 최근 24시간 스위치를 사용자가 바꿨을 때만 씁니다. 새 내용이 짧게 나타납니다. 배경 갱신과 검색 입력에는 쓰지 않습니다. */
 function renderWithMotion() {
   render();
-  const panel = $('panel');
-  if (reduceMotion() || typeof panel.animate !== 'function') return;
-  if (typeof panel.getAnimations === 'function') panel.getAnimations().forEach((animation) => animation.cancel());
-  panel.animate(
-    [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
-    { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-  );
+  if (reduceMotion()) return;
+  for (const id of MOTION_TARGETS) {
+    const el = $(id);
+    if (!el || typeof el.animate !== 'function') continue;
+    if (typeof el.getAnimations === 'function') el.getAnimations().forEach((animation) => animation.cancel());
+    el.animate(
+      [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+    );
+  }
 }
 
 /** 목록 단추를 식별하는 값. 같은 단추는 다시 그린 뒤에도 같은 값을 가집니다. */
@@ -786,24 +793,38 @@ function focusKey(el) {
   return ['data-action', 'data-id', 'data-name', 'data-bizno', 'data-group'].map((name) => el.getAttribute(name) || '').join('|');
 }
 
-/** 목록 단추에 있던 포커스를 다시 그린 뒤 같은 단추에 돌려줍니다. 행이 새로 만들어져도 포커스가 사라지지 않습니다. */
-function keepFocus(run) {
-  const active = document.activeElement;
-  const listButton = Boolean(active && active.closest && active.closest('#list, #company') && active.hasAttribute('data-action'));
-  const key = listButton ? focusKey(active) : null;
-  run();
-  if (key === null) return;
-  const next = [...document.querySelectorAll('#list [data-action], #company [data-action]')].find((el) => focusKey(el) === key);
+/** 업체 이력 단추를 식별하는 값. 열 때 누른 단추를 찾아 돌려보낼 때 씁니다. */
+function companyKey(company) {
+  return ['company', '', company.name || '', company.bizno || '', company.groupId || ''].join('|');
+}
+
+/** 조건에 맞는 목록 단추에 포커스를 줍니다. */
+function focusMatching(match) {
+  const next = [...document.querySelectorAll('#list [data-action], #company [data-action]')].find(match);
   if (next) next.focus({ preventScroll: true });
 }
 
-/** 업체 이력이 열리면 제목으로 포커스를 옮깁니다. */
-function focusCompanyHeading() {
+/** 업체 이력 제목에 포커스를 줍니다. 열 때는 화면으로 가져오고, 다시 그릴 때는 자리를 지킵니다. */
+function focusCompanyTitle(options = {}) {
   const panel = $('company');
   const heading = panel.querySelector('h2');
   if (!heading || panel.hidden) return;
   heading.setAttribute('tabindex', '-1');
-  heading.focus({ preventScroll: true });
+  heading.focus(options);
+}
+
+/** 다시 그리기 전에 포커스가 있던 단추나 제목을 기억해 두고, 다시 그린 뒤 돌려줍니다. 자동 갱신과 폴링에서도 씁니다. */
+function keepFocus(run) {
+  const active = document.activeElement;
+  let restore = null;
+  if (active && active.closest && active.closest('#list, #company') && active.hasAttribute('data-action')) {
+    const key = focusKey(active);
+    restore = () => focusMatching((el) => focusKey(el) === key);
+  } else if (active && active.tagName === 'H2' && active.closest && active.closest('#company')) {
+    restore = () => focusCompanyTitle({ preventScroll: true });
+  }
+  run();
+  if (restore) restore();
 }
 
 function selectTab(tab) {
@@ -813,6 +834,7 @@ function selectTab(tab) {
 }
 
 function onListClick(event) {
+  let opener = null;
   const target = event.target.closest ? event.target.closest('[data-action]') : null;
   if (!target) return;
   const action = target.getAttribute('data-action');
@@ -832,12 +854,14 @@ function onListClick(event) {
       groupId: target.getAttribute('data-group'),
     };
   } else if (action === 'close-company') {
+    opener = state.company;
     state.company = null;
   } else {
     return;
   }
   keepFocus(() => render());
-  if (action === 'company') focusCompanyHeading();
+  if (action === 'company') focusCompanyTitle();
+  if (opener) focusMatching((el) => focusKey(el) === companyKey(opener));
 }
 
 function bindEvents() {

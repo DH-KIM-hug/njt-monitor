@@ -447,7 +447,7 @@ a {
   border: 1px solid #bfd3fb;
   border-radius: var(--radius);
   background: var(--accent-soft);
-  transition: opacity 180ms ease-out, transform 180ms ease-out, display 180ms allow-discrete;
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
 }
 
 /* 업체 이력이 열릴 때 살짝 올라오며 나타납니다 (브라우저가 지원할 때만) */
@@ -1006,7 +1006,7 @@ a {
 
 /* 첫 로딩 자리 표시: 자료가 오면 render() 가 통째로 바꿉니다 */
 .skeleton {
-  min-height: 62px;
+  min-height: 76px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -1036,6 +1036,12 @@ a {
 @keyframes skeleton-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
+}
+
+@media (min-width: 640px) {
+  .skeleton {
+    min-height: 84px;
+  }
 }
 
 /* 움직임 줄이기 설정: 모든 전환과 애니메이션을 끕니다 (화면 전환도 자바스크립트에서 건너뜁니다) */
