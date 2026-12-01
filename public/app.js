@@ -646,6 +646,7 @@ async function loadAll() {
   }
   renderKeywords();
   render();
+  $('panel').removeAttribute('aria-busy');
 }
 
 /** 실행 중에 바뀐 상태를 한 번 확인합니다 (데스크톱). */
@@ -760,10 +761,55 @@ async function shutdown() {
   setGlobal('프로그램이 종료되었습니다. 이 창을 닫아도 됩니다.');
 }
 
+/* ───────── 움직임: 사용자가 누른 동작에서만 짧게. 움직임 줄이기 설정이면 없이 ───────── */
+
+const REDUCE_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+
+function reduceMotion() {
+  return Boolean(REDUCE_MOTION && REDUCE_MOTION.matches);
+}
+
+/** 탭, 정렬, 최근 24시간 스위치를 사용자가 바꿨을 때만 씁니다. 새 내용이 짧게 나타납니다. 배경 갱신과 검색 입력에는 쓰지 않습니다. */
+function renderWithMotion() {
+  render();
+  const panel = $('panel');
+  if (reduceMotion() || typeof panel.animate !== 'function') return;
+  if (typeof panel.getAnimations === 'function') panel.getAnimations().forEach((animation) => animation.cancel());
+  panel.animate(
+    [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+    { duration: 180, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
+  );
+}
+
+/** 목록 단추를 식별하는 값. 같은 단추는 다시 그린 뒤에도 같은 값을 가집니다. */
+function focusKey(el) {
+  return ['data-action', 'data-id', 'data-name', 'data-bizno', 'data-group'].map((name) => el.getAttribute(name) || '').join('|');
+}
+
+/** 목록 단추에 있던 포커스를 다시 그린 뒤 같은 단추에 돌려줍니다. 행이 새로 만들어져도 포커스가 사라지지 않습니다. */
+function keepFocus(run) {
+  const active = document.activeElement;
+  const listButton = Boolean(active && active.closest && active.closest('#list, #company') && active.hasAttribute('data-action'));
+  const key = listButton ? focusKey(active) : null;
+  run();
+  if (key === null) return;
+  const next = [...document.querySelectorAll('#list [data-action], #company [data-action]')].find((el) => focusKey(el) === key);
+  if (next) next.focus({ preventScroll: true });
+}
+
+/** 업체 이력이 열리면 제목으로 포커스를 옮깁니다. */
+function focusCompanyHeading() {
+  const panel = $('company');
+  const heading = panel.querySelector('h2');
+  if (!heading || panel.hidden) return;
+  heading.setAttribute('tabindex', '-1');
+  heading.focus({ preventScroll: true });
+}
+
 function selectTab(tab) {
   state.tab = tab;
   state.company = null;
-  render();
+  renderWithMotion();
 }
 
 function onListClick(event) {
@@ -790,7 +836,8 @@ function onListClick(event) {
   } else {
     return;
   }
-  render();
+  keepFocus(() => render());
+  if (action === 'company') focusCompanyHeading();
 }
 
 function bindEvents() {
@@ -816,12 +863,12 @@ function bindEvents() {
   });
   $('sort').addEventListener('change', (event) => {
     state.sort = event.target.value;
-    render();
+    renderWithMotion();
   });
   $('recent24').addEventListener('change', (event) => {
     state.recent24 = event.target.checked;
     state.limit[state.tab] = PAGE_SIZE;
-    render();
+    renderWithMotion();
   });
   $('list').addEventListener('click', onListClick);
   $('company').addEventListener('click', onListClick);

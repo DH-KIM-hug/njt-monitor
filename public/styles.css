@@ -176,7 +176,7 @@ a {
   font-weight: 700;
 }
 
-.tabs button[aria-selected="true"]::after {
+.tabs button::after {
   content: "";
   position: absolute;
   left: 12px;
@@ -185,6 +185,12 @@ a {
   height: 2px;
   border-radius: 2px;
   background: var(--accent);
+  transform: scaleX(0);
+  transition: transform 180ms ease-out;
+}
+
+.tabs button[aria-selected="true"]::after {
+  transform: scaleX(1);
 }
 
 .panel {
@@ -441,6 +447,15 @@ a {
   border: 1px solid #bfd3fb;
   border-radius: var(--radius);
   background: var(--accent-soft);
+  transition: opacity 180ms ease-out, transform 180ms ease-out, display 180ms allow-discrete;
+}
+
+/* 업체 이력이 열릴 때 살짝 올라오며 나타납니다 (브라우저가 지원할 때만) */
+@starting-style {
+  .company:not([hidden]) {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .company h2 {
@@ -915,7 +930,7 @@ a {
     font-size: 14px;
   }
 
-  .tabs button[aria-selected="true"]::after {
+  .tabs button::after {
     left: 10px;
     right: 10px;
   }
@@ -987,4 +1002,52 @@ a {
 .older-block > .more {
   margin: 0;
   padding: 12px 14px;
+}
+
+/* 첫 로딩 자리 표시: 자료가 오면 render() 가 통째로 바꿉니다 */
+.skeleton {
+  min-height: 62px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.skeleton-rows {
+  display: grid;
+  gap: 10px;
+  padding: 12px 0;
+}
+
+.skeleton-row {
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--line-soft);
+}
+
+.skeleton-wait {
+  animation: skeleton-in 200ms ease-out 150ms both, skeleton-pulse 1400ms ease-in-out 350ms infinite;
+}
+
+@keyframes skeleton-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+/* 움직임 줄이기 설정: 모든 전환과 애니메이션을 끕니다 (화면 전환도 자바스크립트에서 건너뜁니다) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
 }

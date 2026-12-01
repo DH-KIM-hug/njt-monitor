@@ -354,3 +354,100 @@ test('입찰공고와 사전규격: 일주일 전부터 한 달 전까지 자료
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 줄이기에서는 나타나지 않으며, 첫 로딩은 자리 표시를 보여 주고, 포커스가 사라지지 않는다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-motion-'));
+  buildStaticCopy(dir);
+  const server = await serve(dir);
+  const { port } = server.address();
+  const url = `http://127.0.0.1:${port}/`;
+  const countPanelMotion = `() => {
+    window.__panelMotion = 0;
+    const original = Element.prototype.animate;
+    Element.prototype.animate = function animate(...args) {
+      if (this.id === 'panel') window.__panelMotion += 1;
+      return original.apply(this, args);
+    };
+  }`;
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+
+    // 1. 첫 로딩: 자리 표시가 먼저 보이고, 자료가 오면 사라지며, 바쁨 표시도 함께 사라집니다.
+    const slow = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await slow.route('**/data/prespecs.json', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      await route.continue();
+    });
+    await slow.goto(url);
+    await slow.waitForSelector('#list .skeleton-rows', { timeout: 5000 });
+    assert.equal(await slow.getAttribute('#panel', 'aria-busy'), 'true');
+    await slow.waitForSelector('#list tbody tr.item-row', { timeout: 10000 });
+    assert.equal(await slow.getAttribute('#panel', 'aria-busy'), null);
+    assert.equal(await slow.locator('#list .skeleton-rows').count(), 0);
+    await slow.close();
+
+    // 2. 탭을 누르면 패널이 짧게 나타나고, 검색 입력에는 나타나지 않습니다.
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(url);
+    await page.waitForSelector('#list tbody tr.item-row');
+    await page.evaluate(`(${countPanelMotion})()`);
+    await page.click('#tab-bids');
+    await page.waitForSelector('#list tbody tr.item-row');
+    const afterTab = await page.evaluate(() => window.__panelMotion);
+    assert.ok(afterTab >= 1, '탭을 누르면 패널이 나타나야 함');
+    await page.fill('#search', '전략');
+    assert.equal(await page.evaluate(() => window.__panelMotion), afterTab, '검색 입력에는 움직임이 없어야 함');
+    await page.fill('#search', '');
+
+    // 3. 밑줄: 선택된 탭만 펼쳐집니다.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const underline = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s), '::after').transform, sel);
+    assert.match(await underline('#tab-bids'), /^matrix\(1,/);
+    assert.match(await underline('#tab-prespecs'), /^matrix\(0,/);
+
+    // 4. 움직임 줄이기 설정: 패널이 나타나지 않습니다.
+    const calm = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    await calm.goto(url);
+    await calm.waitForSelector('#list tbody tr.item-row');
+    await calm.evaluate(`(${countPanelMotion})()`);
+    await calm.click('#tab-bids');
+    await calm.waitForSelector('#list tbody tr.item-row');
+    assert.equal(await calm.evaluate(() => window.__panelMotion), 0, '움직임 줄이기 설정에서는 패널이 움직이지 않아야 함');
+    await calm.close();
+
+    // 5. 참여업체를 펼치면 같은 단추에 포커스가 남습니다.
+    await page.click('#tab-results');
+    await page.waitForSelector('#list tbody tr.item-row');
+    const toggle = page.locator('#list [data-action="toggle"]').first();
+    const toggleId = await toggle.getAttribute('data-id');
+    await toggle.click();
+    await page.waitForSelector('tr.detail-row');
+    const focused = await page.evaluate(() => ({
+      action: document.activeElement.getAttribute('data-action'),
+      id: document.activeElement.getAttribute('data-id'),
+    }));
+    assert.deepEqual(focused, { action: 'toggle', id: toggleId }, '펼친 뒤에도 같은 단추에 포커스가 있어야 함');
+
+    // 6. 업체 이력을 열면 제목으로 포커스를 옮깁니다.
+    await page.locator('#list [data-action="company"]').first().click();
+    await page.waitForSelector('#company:not([hidden])');
+    const onHeading = await page.evaluate(() => document.activeElement.tagName === 'H2' && Boolean(document.activeElement.closest('#company')));
+    assert.equal(onHeading, true, '업체 이력 제목에 포커스가 있어야 함');
+    assert.deepEqual(errors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

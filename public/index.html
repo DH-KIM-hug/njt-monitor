@@ -38,7 +38,7 @@
       <button type="button" role="tab" id="tab-openbids" data-tab="openbids" aria-selected="false" tabindex="-1">제한 없는 2억 미만</button>
     </nav>
 
-    <section id="panel" class="panel" role="tabpanel" aria-labelledby="tab-prespecs">
+    <section id="panel" class="panel" role="tabpanel" aria-labelledby="tab-prespecs" aria-busy="true">
       <div id="tab-info" class="tab-info" aria-live="polite"></div>
 
       <div class="toolbar" role="search">
@@ -62,9 +62,23 @@
         </label>
       </div>
 
-      <div id="summary" class="summary" aria-label="요약"></div>
+      <div id="summary" class="summary" aria-label="요약">
+        <div class="card skeleton skeleton-wait" aria-hidden="true"></div>
+        <div class="card skeleton skeleton-wait" aria-hidden="true"></div>
+        <div class="card skeleton skeleton-wait" aria-hidden="true"></div>
+        <div class="card skeleton skeleton-wait" aria-hidden="true"></div>
+        <div class="card skeleton skeleton-wait" aria-hidden="true"></div>
+      </div>
       <div id="company" class="company" hidden></div>
-      <div id="list"></div>
+      <div id="list">
+        <div class="skeleton-rows skeleton-wait" aria-hidden="true">
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+          <div class="skeleton-row"></div>
+        </div>
+        <p class="visually-hidden">자료를 불러오는 중입니다.</p>
+      </div>
     </section>
 
     <details class="keywords">
