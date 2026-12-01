@@ -359,6 +359,64 @@ test('입찰공고와 사전규격: 일주일 전부터 한 달 전까지 자료
   }
 });
 
+test('화면 색: 수집 중인 새로고침 단추는 커서를 올려도 파란 그라데이션으로 바뀌지 않고, 키보드 포커스 테두리는 진한 파랑이다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-color-'));
+  buildStaticCopy(dir);
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+
+    // 키보드로 탭을 누르면 다음 칸(검색창)으로 갑니다. 포커스 테두리는 흰 바탕에서 3:1 이상인 진한 파랑이어야 합니다.
+    await page.click('#tab-bids');
+    await page.waitForSelector('#list tbody tr.item-row');
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'search');
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.activeElement).outlineColor),
+      'rgb(29, 78, 216)',
+      '포커스 테두리는 진한 파랑이어야 함',
+    );
+
+    // 새로고침 단추는 정적 화면에서 숨겨져 있어서, 잠시 보이게 하고 수집 중(비활성) 상태를 흉내 냅니다.
+    await page.evaluate(() => {
+      const btn = document.getElementById('refresh-btn');
+      btn.hidden = false;
+      btn.disabled = true;
+    });
+    const refresh = page.locator('#refresh-btn');
+    const box = await refresh.boundingBox();
+    const hoverRefresh = async () => {
+      await page.mouse.move(0, 0);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    };
+    const backgroundImage = () => refresh.evaluate((el) => getComputedStyle(el).backgroundImage);
+    await hoverRefresh();
+    assert.equal(await backgroundImage(), 'none', '수집 중 단추는 커서를 올려도 그라데이션으로 바뀌지 않아야 함');
+    await page.evaluate(() => {
+      document.getElementById('refresh-btn').disabled = false;
+    });
+    await hoverRefresh();
+    assert.match(await backgroundImage(), /linear-gradient/, '활성 단추는 커서를 올리면 그라데이션으로 바뀌어야 함');
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 줄이기에서는 나타나지 않으며, 첫 로딩은 자리 표시를 보여 주고, 포커스가 사라지지 않는다', async (t) => {
   let chromium;
   try {
@@ -394,6 +452,12 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
     await slow.goto(url);
     await slow.waitForSelector('#list .skeleton-rows', { timeout: 5000 });
     assert.equal(await slow.getAttribute('#panel', 'aria-busy'), 'true');
+    // 자리 표시 카드는 옅은 회색 상자여야 하고, 흰 요약 카드처럼 보이면 안 됩니다.
+    assert.equal(
+      await slow.$eval('#summary .skeleton', (el) => getComputedStyle(el).backgroundColor),
+      'rgb(249, 250, 251)',
+      '자리 표시 카드는 옅은 회색이어야 함',
+    );
     await slow.waitForSelector('#list tbody tr.item-row', { timeout: 10000 });
     assert.equal(await slow.getAttribute('#panel', 'aria-busy'), null);
     assert.equal(await slow.locator('#list .skeleton-rows').count(), 0);

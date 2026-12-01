@@ -15,7 +15,7 @@
 :root {
   --ink: #111827;
   --ink-soft: #374151;
-  --muted: #6b7280;
+  --muted: #636b79;
   --faint: #9ca3af;
   --line: #e5e7eb;
   --line-soft: #f1f3f6;
@@ -67,7 +67,7 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid #93c5fd;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -325,7 +325,7 @@ a {
 }
 
 .search input::placeholder {
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .select {
@@ -404,7 +404,7 @@ a {
 }
 
 .switch-input:focus-visible + .switch-track {
-  outline: 3px solid #93c5fd;
+  outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -1177,6 +1177,18 @@ body {
 .card[data-kind="soon"]::before { background: #d97706; }
 .card[data-kind="keywords"]::before { background: #059669; }
 
+/* 첫 로딩 자리 표시: 옅은 회색 상자로 남깁니다 (흰 카드 스타일이 덮지 않도록) */
+.card.skeleton {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none;
+}
+
+.card.skeleton::before {
+  display: none;
+}
+
 .card-value {
   color: var(--ink);
 }
@@ -1188,12 +1200,12 @@ body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
   border-color: transparent;
   box-shadow: 0 6px 16px rgba(29, 78, 216, 0.25);
 }
 
-.btn-primary:hover {
+.btn-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, #1e40af, #2563eb);
 }
 
@@ -1214,6 +1226,11 @@ body {
   .grid th {
     background: #f1f5ff;
     color: #475569;
+  }
+
+  /* 펼친 참여업체 표는 흰 바탕을 유지합니다 */
+  .bidders th {
+    background: #ffffff;
   }
 
   .item-row:hover td {
