@@ -71,6 +71,10 @@ a {
   white-space: nowrap;
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 /* 머리글 */
 .site-header {
   background: #ffffff;
@@ -96,7 +100,10 @@ a {
 }
 
 .brand-meta {
-  margin: 2px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 3px 0 0;
   font-size: 12.5px;
   color: var(--muted);
 }
@@ -210,11 +217,11 @@ a {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: max-content;
   padding: 2px 10px;
   border-radius: 999px;
   font-size: 12.5px;
   font-weight: 600;
-  width: max-content;
 }
 
 .state-badge::before {
@@ -334,6 +341,7 @@ a {
   user-select: none;
 }
 
+/* 보이지 않는 체크박스가 스위치 전체를 덮어서, 어디를 눌러도 체크박스가 받습니다. */
 .switch-input {
   position: absolute;
   inset: 0;
@@ -458,7 +466,7 @@ a {
 }
 
 .grid th {
-  padding: 10px 14px;
+  padding: 10px 12px;
   text-align: left;
   font-size: 12.5px;
   font-weight: 600;
@@ -469,7 +477,7 @@ a {
 }
 
 .grid td {
-  padding: 12px 14px;
+  padding: 12px 12px;
   vertical-align: top;
   border-bottom: 1px solid var(--line-soft);
 }
@@ -503,6 +511,10 @@ a {
   margin-top: 3px;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+.links a + a {
+  margin-left: 10px;
 }
 
 .badge {
@@ -554,17 +566,41 @@ a {
   padding: 9px 14px;
 }
 
-/* 숫자 열은 오른쪽 정렬 (넓은 화면) */
-@media (min-width: 641px) {
+/* 넓은 화면: 짧은 값은 한 줄로, 숫자 열은 오른쪽 정렬 */
+@media (min-width: 1100px) {
+  .grid td[data-label="예산"],
+  .grid td[data-label="금액"],
+  .grid td[data-label="투찰금액"],
+  .grid td[data-label="투찰률"],
+  .grid td[data-label="공고일"],
+  .grid td[data-label="마감일"],
+  .grid td[data-label="등록일"],
+  .grid td[data-label="의견 등록 마감"],
+  .grid td[data-label="게시일"],
+  .grid td[data-label="개찰"],
+  .grid td[data-label="발주 예정"],
+  .grid td[data-label="첨부"],
+  .grid td[data-label="문서"],
+  .grid td[data-label="참여"],
+  .grid td[data-label="순위"],
+  .grid td[data-label="낙찰 여부"],
+  .grid td[data-label="결과"] {
+    white-space: nowrap;
+  }
+
+  .grid td[data-label="예산"],
+  .grid td[data-label="금액"],
+  .grid td[data-label="투찰금액"],
+  .grid td[data-label="투찰률"] {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
   .grid th[data-label="예산"],
   .grid th[data-label="금액"],
   .grid th[data-label="투찰금액"],
-  .grid td[data-label="예산"],
-  .grid td[data-label="금액"],
-  .grid td[data-label="투찰금액"] {
+  .grid th[data-label="투찰률"] {
     text-align: right;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
   }
 }
 
@@ -689,7 +725,86 @@ a {
   color: var(--ink-soft);
 }
 
-/* 좁은 화면 (휴대폰): 표 한 줄을 카드처럼 보여줍니다. 가로 스크롤은 만들지 않습니다. */
+/* 1100px 미만: 표 대신 한 줄씩 카드로 보여줍니다. 가로 스크롤을 만들지 않습니다. */
+@media (max-width: 1099px) {
+  .table-wrap {
+    overflow: visible;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .grid thead {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+
+  .grid,
+  .grid tbody,
+  .grid tr,
+  .grid td {
+    display: block;
+    width: 100%;
+  }
+
+  .grid td {
+    padding: 3px 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .grid td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 1px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .grid tr.item-row {
+    margin-bottom: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: #ffffff;
+    box-shadow: var(--shadow);
+  }
+
+  .item-row:hover td {
+    background: none;
+  }
+
+  .detail-row > td {
+    padding: 0;
+    background: transparent;
+  }
+
+  .detail-row > td[data-label]::before {
+    display: none;
+  }
+
+  .bidders tbody tr {
+    margin-bottom: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: #ffffff;
+  }
+
+  .company tbody tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .company tbody tr:last-child {
+    border-bottom: 0;
+  }
+}
+
+/* 휴대폰 */
 @media (max-width: 640px) {
   :root {
     --gutter: 16px;
@@ -703,9 +818,21 @@ a {
     padding-top: 12px;
   }
 
+  /* 탭은 옆으로 밀지 않고 여러 줄로 나눕니다 */
+  .tabs {
+    flex-wrap: wrap;
+    overflow: visible;
+    gap: 0 2px;
+  }
+
   .tabs button {
-    padding: 10px 12px;
+    padding: 10px 10px;
     font-size: 14px;
+  }
+
+  .tabs button[aria-selected="true"]::after {
+    left: 10px;
+    right: 10px;
   }
 
   .info-bar {
@@ -733,80 +860,5 @@ a {
 
   .card-value {
     font-size: 16px;
-  }
-
-  .grid thead {
-    position: absolute;
-    left: -9999px;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-  }
-
-  .grid,
-  .grid tbody,
-  .grid tr,
-  .grid td {
-    display: block;
-    width: 100%;
-  }
-
-  .table-wrap {
-    overflow: visible;
-    border: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-
-  .grid tr.item-row {
-    margin-bottom: 10px;
-    padding: 12px 14px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: #ffffff;
-    box-shadow: var(--shadow);
-  }
-
-  .item-row:hover td {
-    background: none;
-  }
-
-  .grid td {
-    padding: 3px 0;
-    border: 0;
-  }
-
-  .grid td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    margin-bottom: 1px;
-    font-size: 12px;
-    color: var(--muted);
-  }
-
-  .detail-row > td {
-    padding: 0;
-    background: transparent;
-  }
-
-  .detail-row > td[data-label]::before {
-    display: none;
-  }
-
-  .bidders tbody tr {
-    margin-bottom: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--line);
-    border-radius: var(--radius-sm);
-    background: #ffffff;
-  }
-
-  .company tbody tr {
-    padding: 10px 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .company tbody tr:last-child {
-    border-bottom: 0;
   }
 }

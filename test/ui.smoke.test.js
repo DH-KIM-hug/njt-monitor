@@ -86,6 +86,56 @@ test('정적 화면: 열려 있는 동안 새 자료가 나오면 새로고침 �
   }
 });
 
+test('정적 화면: 여러 폭에서 잘리지 않고, 쓰지 않기로 한 표현이 없다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-width-'));
+  buildStaticCopy(dir);
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    for (const width of [360, 390, 768, 1024, 1100, 1280, 1440]) {
+      const page = await browser.newPage({ viewport: { width, height: 800 } });
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await page.waitForSelector('#list tbody tr.item-row');
+      for (const tab of ['prespecs', 'bids', 'orderplans', 'results', 'openbids']) {
+        await page.click(`#tab-${tab}`);
+        await page.waitForSelector('#list tbody tr.item-row');
+        const overflow = await page.evaluate(() => {
+          const vw = document.documentElement.clientWidth;
+          const tabsEl = document.getElementById('tabs');
+          const wrap = document.querySelector('.table-wrap');
+          return {
+            page: document.documentElement.scrollWidth - vw,
+            tabs: tabsEl.scrollWidth - tabsEl.clientWidth,
+            table: wrap ? wrap.scrollWidth - wrap.clientWidth : 0,
+          };
+        });
+        assert.ok(overflow.page <= 0, `${width}px ${tab}: 페이지가 가로로 ${overflow.page}px 넘침`);
+        assert.ok(overflow.tabs <= 0, `${width}px ${tab}: 탭 줄이 ${overflow.tabs}px 잘림`);
+        assert.ok(overflow.table <= 0, `${width}px ${tab}: 표가 ${overflow.table}px 잘림`);
+      }
+      const bodyText = await page.evaluate(() => document.body.innerText);
+      assert.equal(/[—·]/.test(bodyText), false, 'em dash와 가운데 점은 쓰지 않음');
+      assert.equal(bodyText.includes('저장된 자료'), false, '"저장된 자료" 표시는 없어야 함');
+      assert.equal(bodyText.includes('빌드 시각'), false, '"빌드 시각"은 "갱신 시간"으로 표시');
+      await page.close();
+    }
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭, 보안 항목', async (t) => {
   let chromium;
   try {

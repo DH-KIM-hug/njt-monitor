@@ -5,12 +5,19 @@
 
 const TABS = ['prespecs', 'bids', 'orderplans', 'results', 'openbids'];
 const STATE_TEXT = { never: '수집 기록 없음', running: '수집 중', ok: '정상', error: '실패' };
-const TAB_LABEL = { prespecs: '사전규격', bids: '입찰공고', orderplans: '발주계획', results: '개찰결과', openbids: '제한 없는 2억 미만' };
+const TAB_LABEL = {
+  prespecs: '사전규격',
+  bids: '입찰공고',
+  orderplans: '발주계획',
+  results: '개찰결과',
+  openbids: '제한 없는 2억 미만',
+};
 const PAGE_SIZE = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SOON_MS = 3 * DAY_MS;
 const POLL_MS = 2000;
 const IS_STATIC = document.documentElement.getAttribute('data-mode') === 'static';
+const NONE = '없음';
 
 const state = {
   tab: 'prespecs',
@@ -73,12 +80,23 @@ function externalLink(url, label) {
   return el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, label);
 }
 
+/** 값이 없으면 '없음'. */
+function text(value) {
+  return value === null || value === undefined || value === '' ? NONE : String(value);
+}
+
+/** 여러 값을 한 줄로 이어 붙입니다. 모두 비어 있으면 '없음'. */
+function oneLine(values) {
+  const parts = values.filter((v) => v !== null && v !== undefined && String(v).trim() !== '');
+  return parts.length ? parts.join(', ') : NONE;
+}
+
 function fmtMoney(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? `${NUM.format(value)}원` : '—';
+  return typeof value === 'number' && Number.isFinite(value) ? `${NUM.format(value)}원` : NONE;
 }
 
 function fmtRate(value) {
-  return typeof value === 'number' && Number.isFinite(value) ? `${value}%` : '—';
+  return typeof value === 'number' && Number.isFinite(value) ? `${value}%` : NONE;
 }
 
 function fmtDateTime(iso) {
@@ -95,13 +113,13 @@ function fmtDay(iso) {
 function fmtYmd(value) {
   return typeof value === 'string' && /^\d{8}$/.test(value)
     ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}`
-    : '—';
+    : NONE;
 }
 
 function passedText(value) {
   if (value === 'Y') return '낙찰';
   if (value === 'N') return '미낙찰';
-  return value || '—';
+  return text(value);
 }
 
 /* ───────── 항목 접근 ───────── */
@@ -189,27 +207,21 @@ function nameBlock(name, url, sub) {
   ]);
 }
 
-function twoLines(first, second) {
-  return el('div', {}, [
-    el('div', {}, first || '—'),
-    second ? el('div', { className: 'sub' }, second) : null,
-  ]);
-}
-
-function linkOrDash(url, label) {
+function linkOrNone(url, label) {
   const safe = safeUrl(url);
-  return safe ? externalLink(safe, label) : '—';
+  return safe ? externalLink(safe, label) : NONE;
 }
 
+/** 첨부 링크는 한 줄에 나란히 둡니다. */
 function docsCell(urls) {
   const safe = (urls || []).map(safeUrl).filter(Boolean);
-  if (safe.length === 0) return '—';
-  return el('div', {}, safe.map((url, index) => el('div', {}, externalLink(url, `첨부 ${index + 1}`))));
+  if (safe.length === 0) return NONE;
+  return el('span', { className: 'links' }, safe.map((url, index) => externalLink(url, `첨부 ${index + 1}`)));
 }
 
 function deadlineCell(item) {
-  return el('div', {}, [
-    el('div', {}, fmtDay(item.deadlineAt)),
+  return el('span', { className: 'nowrap' }, [
+    fmtDay(item.deadlineAt),
     isDeadlineSoon(item) ? el('span', { className: 'badge' }, '임박') : null,
   ]);
 }
@@ -227,11 +239,11 @@ function companyButton(name, bizno, groupId) {
 
 function winnerCell(item) {
   if (!item.winner) {
-    return el('span', { className: 'muted' }, item.status ? `낙찰자 없음 · ${item.status}` : '낙찰 정보 없음');
+    return el('span', { className: 'muted' }, item.status ? `낙찰자 없음, ${item.status}` : '낙찰 정보 없음');
   }
   return el('div', {}, [
     companyButton(item.winner.corpName, item.winner.bizno, item.id),
-    el('div', { className: 'sub' }, `${fmtMoney(item.winner.amount)} · 낙찰률 ${fmtRate(item.winner.rate)}`),
+    el('div', { className: 'sub' }, `${fmtMoney(item.winner.amount)} (낙찰률 ${fmtRate(item.winner.rate)})`),
   ]);
 }
 
@@ -251,14 +263,14 @@ function biddersTable(item) {
     return el('p', { className: 'muted' }, '참여업체 정보가 없습니다.');
   }
   const head = el('thead', {}, el('tr', {}, ['순위', '업체명', '투찰금액', '투찰률', '낙찰 여부', '비고']
-    .map((label) => el('th', { scope: 'col' }, label))));
+    .map((label) => el('th', { scope: 'col', 'data-label': label }, label))));
   const rows = item.bidders.map((bidder) => el('tr', {}, [
-    el('td', { 'data-label': '순위' }, bidder.rank === null || bidder.rank === undefined ? '—' : String(bidder.rank)),
-    el('td', { 'data-label': '업체명' }, bidder.corpName ? companyButton(bidder.corpName, bidder.bizno, item.id) : '—'),
+    el('td', { 'data-label': '순위' }, bidder.rank === null || bidder.rank === undefined ? NONE : String(bidder.rank)),
+    el('td', { 'data-label': '업체명' }, bidder.corpName ? companyButton(bidder.corpName, bidder.bizno, item.id) : NONE),
     el('td', { 'data-label': '투찰금액' }, fmtMoney(bidder.amount)),
     el('td', { 'data-label': '투찰률' }, fmtRate(bidder.rate)),
     el('td', { 'data-label': '낙찰 여부' }, passedText(bidder.passed)),
-    el('td', { 'data-label': '비고' }, bidder.reason || '—'),
+    el('td', { 'data-label': '비고' }, text(bidder.reason)),
   ]));
   return el('table', { className: 'grid bidders' }, [head, el('tbody', {}, rows)]);
 }
@@ -268,32 +280,36 @@ function biddersTable(item) {
 const COLUMNS = {
   prespecs: [
     ['규격명', (x) => nameBlock(x.name, null, x.id)],
-    ['기관', (x) => twoLines(x.orderInstt, x.demandInstt)],
+    ['발주기관', (x) => text(x.orderInstt)],
+    ['수요기관', (x) => text(x.demandInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['등록일', (x) => fmtDay(x.postedAt)],
     ['의견 등록 마감', (x) => fmtDay(x.deadlineAt)],
-    ['문서', (x) => linkOrDash(x.docUrl, '열기')],
+    ['문서', (x) => linkOrNone(x.docUrl, '열기')],
   ],
   bids: [
     ['공고명', (x) => nameBlock(x.name, x.url, `${x.bidNtceNo}-${x.bidNtceOrd}`)],
-    ['기관', (x) => twoLines(x.ntceInstt, x.dmndInstt)],
+    ['공고기관', (x) => text(x.ntceInstt)],
+    ['수요기관', (x) => text(x.dmndInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['공고일', (x) => fmtDay(x.postedAt)],
-    ['마감', (x) => deadlineCell(x)],
-    ['계약 방식', (x) => twoLines(x.contractMethod, x.awardMethod)],
+    ['마감일', (x) => deadlineCell(x)],
+    ['계약 방식', (x) => oneLine([x.contractMethod, x.awardMethod])],
     ['첨부', (x) => docsCell(x.docUrls)],
   ],
   orderplans: [
     ['사업명', (x) => nameBlock(x.name, null, x.id)],
-    ['발주기관', (x) => twoLines(x.orderInstt, x.totalMngInstt)],
-    ['발주 예정', (x) => x.orderYm || '—'],
+    ['발주기관', (x) => text(x.orderInstt)],
+    ['총괄기관', (x) => text(x.totalMngInstt)],
+    ['발주 예정', (x) => text(x.orderYm)],
     ['금액', (x) => fmtMoney(x.budget)],
-    ['계약·조달 방식', (x) => twoLines(x.contractMethod, x.procurementMethod)],
+    ['계약 방식', (x) => oneLine([x.contractMethod, x.procurementMethod])],
     ['게시일', (x) => fmtDay(x.postedAt)],
   ],
   results: [
     ['공고명', (x) => nameBlock(x.name, null, `${x.bidNtceNo}-${x.bidNtceOrd}`)],
-    ['기관', (x) => twoLines(x.ntceInstt, x.dmndInstt)],
+    ['공고기관', (x) => text(x.ntceInstt)],
+    ['수요기관', (x) => text(x.dmndInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['개찰', (x) => fmtDateTime(x.openAt)],
     ['낙찰 업체', (x) => winnerCell(x)],
@@ -343,9 +359,9 @@ function renderTabInfo() {
   const tabStatus = state.status && state.status.tabs ? state.status.tabs[tab] : null;
   const stateKey = tabStatus ? tabStatus.state : 'never';
   const bar = el('div', { className: 'info-bar' }, [
-    infoItem('수집 기간', dataset ? `${fmtYmd(dataset.startDate)} ~ ${fmtYmd(dataset.endDate)}` : '—'),
-    infoItem('마지막 성공', dataset ? fmtDateTime(dataset.fetchedAt) : '—'),
-    infoItem('상태', el('span', { className: `state-badge state-${stateKey}` }, STATE_TEXT[stateKey] || '—')),
+    infoItem('수집 기간', dataset ? `${fmtYmd(dataset.startDate)} ~ ${fmtYmd(dataset.endDate)}` : NONE),
+    infoItem('마지막 성공', dataset ? fmtDateTime(dataset.fetchedAt) : NONE),
+    infoItem('상태', el('span', { className: `state-badge state-${stateKey}` }, STATE_TEXT[stateKey] || NONE)),
   ]);
   const extra = [];
   if (tab === 'results' && dataset && typeof dataset.rawRows === 'number') {
@@ -370,16 +386,16 @@ function renderSummary(visible) {
   const tab = state.tab;
   const dataset = state.data[tab];
   const budgets = visible.map((item) => item.budget).filter((b) => typeof b === 'number');
-  const soon = tab === 'results' ? null : visible.filter(isDeadlineSoon).length;
+  const soon = tab === 'results' || tab === 'orderplans' ? null : visible.filter(isDeadlineSoon).length;
   const cards = [
     summaryCard('조건 맞는 건수', `${NUM.format(visible.length)}건`),
     summaryCard(tab === 'results' ? '전체 조회 공고 수' : '전체 조회 건수',
-      dataset ? `${NUM.format(dataset.totalScanned)}${tab === 'results' ? '건' : '건'}` : '—'),
-    summaryCard('최대 예산', budgets.length ? fmtMoney(Math.max(...budgets)) : '—'),
-    (tab === 'results' || tab === 'orderplans') ? null : summaryCard('마감 임박 (72시간 이내)', `${NUM.format(soon)}건`),
+      dataset ? `${NUM.format(dataset.totalScanned)}건` : NONE),
+    summaryCard('최대 예산', budgets.length ? fmtMoney(Math.max(...budgets)) : NONE),
+    soon === null ? null : summaryCard('마감 임박 (72시간 이내)', `${NUM.format(soon)}건`),
     summaryCard('적용 키워드 수', tab === 'openbids'
       ? '적용 안 함'
-      : (dataset ? `${NUM.format(dataset.keywordCount)}개` : '—')),
+      : (dataset ? `${NUM.format(dataset.keywordCount)}개` : NONE)),
   ];
   $('summary').replaceChildren(...cards.filter(Boolean));
 }
@@ -428,14 +444,14 @@ function renderCompany() {
     }
   }
   const head = el('thead', {}, el('tr', {}, ['공고명', '개찰', '순위', '투찰금액', '투찰률', '결과']
-    .map((label) => el('th', { scope: 'col' }, label))));
+    .map((label) => el('th', { scope: 'col', 'data-label': label }, label))));
   const rows = matches.map(({ item, bidder, won }) => el('tr', {}, [
     el('td', { 'data-label': '공고명' }, nameBlock(item.name, null, `${item.bidNtceNo}-${item.bidNtceOrd}`)),
     el('td', { 'data-label': '개찰' }, fmtDay(item.openAt)),
-    el('td', { 'data-label': '순위' }, bidder && bidder.rank !== null && bidder.rank !== undefined ? String(bidder.rank) : '—'),
-    el('td', { 'data-label': '투찰금액' }, bidder ? fmtMoney(bidder.amount) : '—'),
-    el('td', { 'data-label': '투찰률' }, bidder ? fmtRate(bidder.rate) : '—'),
-    el('td', { 'data-label': '결과' }, won ? '낙찰' : (bidder ? passedText(bidder.passed) : '—')),
+    el('td', { 'data-label': '순위' }, bidder && bidder.rank !== null && bidder.rank !== undefined ? String(bidder.rank) : NONE),
+    el('td', { 'data-label': '투찰금액' }, bidder ? fmtMoney(bidder.amount) : NONE),
+    el('td', { 'data-label': '투찰률' }, bidder ? fmtRate(bidder.rate) : NONE),
+    el('td', { 'data-label': '결과' }, won ? '낙찰' : (bidder ? passedText(bidder.passed) : NONE)),
   ]));
   const body = matches.length
     ? el('table', { className: 'grid' }, [head, el('tbody', {}, rows)])
@@ -463,24 +479,25 @@ function renderKeywords() {
     el('ul', { className: 'chips' }, state.keywords.keywords.map((word) => el('li', {}, word))),
     el('h3', {}, `제외 키워드 (${NUM.format(state.keywords.excludeKeywords.length)}개)`),
     el('ul', { className: 'chips' }, state.keywords.excludeKeywords.map((word) => el('li', {}, word))),
-    el('p', { className: 'muted' }, '키워드 추가·삭제는 이 화면에서 할 수 없습니다. 변경은 운영자에게 요청하세요.'),
+    el('p', { className: 'muted' }, '키워드 추가와 삭제 요청은 운영자에게 요청하세요.'),
   );
 }
 
 function renderHeader() {
   const meta = state.meta;
-  $('version-line').textContent = meta
-    ? `버전 ${meta.version} · 빌드 시각 ${fmtDateTime(meta.builtAt)}`
-    : '';
+  $('version-line').replaceChildren(...(meta ? [
+    el('span', {}, `버전 ${meta.version}`),
+    el('span', {}, `갱신 시간 ${fmtDateTime(meta.builtAt)}`),
+  ] : []));
   $('refresh-btn').hidden = IS_STATIC;
   $('shutdown-btn').hidden = IS_STATIC;
   const refresh = $('refresh-btn');
   refresh.disabled = state.running;
-  refresh.textContent = state.running ? '수집 중…' : '새로고침';
+  refresh.textContent = state.running ? '수집 중' : '새로고침';
 }
 
-function setGlobal(text) {
-  $('global-status').textContent = text;
+function setGlobal(message) {
+  $('global-status').textContent = message;
 }
 
 function render() {
@@ -544,7 +561,7 @@ async function loadAll() {
     state.running = Boolean(state.status && state.status.running);
     state.statusKey = statusKey(state.status);
     if (!IS_STATIC && state.meta && !state.meta.keyConfigured) {
-      setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다. 저장된 자료만 보여줍니다.');
+      setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다.');
     }
     if (!IS_STATIC && state.running) startPolling();
     if (IS_STATIC) startStaticWatch();
@@ -557,6 +574,7 @@ async function loadAll() {
   render();
 }
 
+/** 실행 중에 바뀐 상태를 한 번 확인합니다 (데스크톱). */
 async function pollStatusOnce() {
   try {
     const status = await getJson('/api/status');
