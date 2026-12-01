@@ -102,7 +102,7 @@ test('정적 화면: 여러 폭에서 잘리지 않고, 쓰지 않기로 한 표
   let browser = null;
   try {
     browser = await chromium.launch();
-    for (const width of [360, 390, 768, 1024, 1100, 1280, 1440]) {
+    for (const width of [320, 360, 390, 640, 768, 1024, 1100, 1280, 1440, 1920]) {
       const page = await browser.newPage({ viewport: { width, height: 800 } });
       await page.goto(`http://127.0.0.1:${port}/`);
       await page.waitForSelector('#list tbody tr.item-row');

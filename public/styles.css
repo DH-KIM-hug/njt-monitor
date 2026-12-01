@@ -1,4 +1,8 @@
-/* 나라장터 모니터 화면. 흰 바탕의 업무용 표 중심 디자인입니다 (README §5). */
+/* 나라장터 모니터 화면. 흰 바탕의 업무용 화면입니다 (README §5).
+   화면 폭별 구성:
+   - 휴대폰 (639px 이하): 탭은 여러 줄, 자료는 한 줄짜리 카드, 요약은 2열
+   - 태블릿 (640~1099px): 자료는 카드를 여러 열로, 검색은 한 줄 전체
+   - 노트북 이상 (1100px 이상): 표, 짧은 값은 한 줄 */
 
 @font-face {
   font-family: "Pretendard";
@@ -30,6 +34,7 @@
   --radius: 12px;
   --radius-sm: 8px;
   --gutter: 20px;
+  --container: 1180px;
 }
 
 [hidden] {
@@ -38,6 +43,10 @@
 
 * {
   box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -75,6 +84,15 @@ a {
   white-space: nowrap;
 }
 
+/* 머리글과 본문은 같은 폭을 씁니다 */
+.site-header-inner,
+.page {
+  max-width: var(--container);
+  margin: 0 auto;
+  padding-left: var(--gutter);
+  padding-right: var(--gutter);
+}
+
 /* 머리글 */
 .site-header {
   background: #ffffff;
@@ -82,13 +100,12 @@ a {
 }
 
 .site-header-inner {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 18px var(--gutter);
+  padding-top: 18px;
+  padding-bottom: 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px 16px;
   flex-wrap: wrap;
 }
 
@@ -115,9 +132,8 @@ a {
 
 /* 본문 */
 .page {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 18px var(--gutter) 48px;
+  padding-top: 18px;
+  padding-bottom: 48px;
 }
 
 .status-line {
@@ -131,18 +147,16 @@ a {
   display: none;
 }
 
-/* 탭 */
+/* 탭: 넓은 화면에서는 한 줄, 좁은 화면에서는 여러 줄로 나눕니다 (옆으로 밀지 않음) */
 .tabs {
   display: flex;
-  gap: 4px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 0 4px;
   border-bottom: 1px solid var(--line);
-  scrollbar-width: thin;
 }
 
 .tabs button {
   position: relative;
-  flex: 0 0 auto;
   min-height: 44px;
   padding: 10px 14px;
   border: 0;
@@ -187,10 +201,9 @@ a {
 
 .info-bar {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, max-content));
-  justify-content: start;
-  gap: 10px 40px;
-  padding: 14px 18px;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -289,7 +302,7 @@ a {
 
 .search {
   position: relative;
-  flex: 1 1 280px;
+  flex: 1 1 100%;
   min-width: 0;
 }
 
@@ -389,20 +402,22 @@ a {
   outline-offset: 2px;
 }
 
-/* 요약 카드 */
+/* 요약 카드: 칸 수는 화면 폭과 카드 수에 맞춥니다 */
 .summary {
+  --cols: 2;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 14px;
 }
 
 .card {
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: #ffffff;
   box-shadow: var(--shadow);
+  min-width: 0;
 }
 
 .card-label {
@@ -412,10 +427,11 @@ a {
 
 .card-value {
   margin-top: 4px;
-  font-size: 19px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
 /* 업체 이력 */
@@ -449,7 +465,7 @@ a {
   margin-top: 12px;
 }
 
-/* 표 */
+/* 표 (넓은 화면) */
 .table-wrap {
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -602,6 +618,22 @@ a {
   .grid th[data-label="투찰률"] {
     text-align: right;
   }
+
+  /* 검색창은 정렬과 스위치와 같은 줄에 둡니다 */
+  .search {
+    flex: 1 1 320px;
+  }
+
+  .grid td {
+    padding: 12px 12px;
+  }
+}
+
+/* 1400px 이상: 본문 폭을 넓혀서 표가 여유 있게 보이도록 합니다 */
+@media (min-width: 1400px) {
+  :root {
+    --container: 1320px;
+  }
 }
 
 /* 버튼 */
@@ -725,8 +757,42 @@ a {
   color: var(--ink-soft);
 }
 
-/* 1100px 미만: 표 대신 한 줄씩 카드로 보여줍니다. 가로 스크롤을 만들지 않습니다. */
+/* 640px 이상 (태블릿과 노트북 폭) */
+@media (min-width: 640px) {
+  .info-bar {
+    grid-template-columns: repeat(3, minmax(0, max-content));
+    justify-content: start;
+    gap: 10px 40px;
+    padding: 14px 18px;
+  }
+
+  .summary {
+    --cols: 3;
+  }
+
+  .summary[data-count="4"] {
+    --cols: 2;
+  }
+
+  .summary {
+    gap: 10px;
+  }
+
+  .card {
+    padding: 14px 16px;
+  }
+
+  .card-value {
+    font-size: 19px;
+  }
+}
+
+/* 1100px 미만: 표 대신 카드를 여러 열로 보여줍니다. 가로 스크롤은 만들지 않습니다. */
 @media (max-width: 1099px) {
+  .toolbar .switch {
+    margin-left: 2px;
+  }
+
   .table-wrap {
     overflow: visible;
     border: 0;
@@ -750,6 +816,17 @@ a {
     width: 100%;
   }
 
+  /* 자료 목록은 카드 격자: 폭이 넉넉하면 여러 열, 좁으면 한 열 */
+  .table-wrap > .grid > tbody {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 12px;
+  }
+
+  .table-wrap > .grid > tbody > .detail-row {
+    grid-column: 1 / -1;
+  }
+
   .grid td {
     padding: 3px 0;
     border: 0;
@@ -765,8 +842,7 @@ a {
   }
 
   .grid tr.item-row {
-    margin-bottom: 10px;
-    padding: 12px 14px;
+    padding: 14px 16px;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: #ffffff;
@@ -804,25 +880,34 @@ a {
   }
 }
 
-/* 휴대폰 */
-@media (max-width: 640px) {
+/* 요약 카드 칸 수 (넓은 화면): 640px 규칙보다 뒤에 두어서 우선합니다 */
+@media (min-width: 1100px) {
+  .summary {
+    --cols: 5;
+  }
+
+  .summary[data-count="4"] {
+    --cols: 4;
+  }
+}
+
+/* 휴대폰 (639px 이하) */
+@media (max-width: 639px) {
   :root {
     --gutter: 16px;
   }
 
   .site-header-inner {
-    padding: 14px var(--gutter);
+    padding-top: 14px;
+    padding-bottom: 14px;
   }
 
   .page {
     padding-top: 12px;
   }
 
-  /* 탭은 옆으로 밀지 않고 여러 줄로 나눕니다 */
-  .tabs {
-    flex-wrap: wrap;
-    overflow: visible;
-    gap: 0 2px;
+  .header-actions .btn {
+    min-height: 40px;
   }
 
   .tabs button {
@@ -835,30 +920,31 @@ a {
     right: 10px;
   }
 
-  .info-bar {
-    grid-template-columns: 1fr;
-    gap: 10px;
-    padding: 12px 14px;
-  }
-
   .toolbar {
     gap: 8px;
   }
 
-  .search {
-    flex-basis: 100%;
+  .select,
+  .switch {
+    min-height: 40px;
   }
 
-  .summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+  /* 요약 카드가 홀수 개면 마지막 카드는 가로로 넓게 */
+  .summary > .card:nth-child(odd):last-child {
+    grid-column: 1 / -1;
   }
 
-  .card {
-    padding: 12px 14px;
+  .linkbtn {
+    min-height: 32px;
+    display: inline-flex;
+    align-items: center;
   }
 
-  .card-value {
-    font-size: 16px;
+  .company .btn {
+    width: 100%;
+  }
+
+  .table-wrap > .grid > tbody {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

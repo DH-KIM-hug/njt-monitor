@@ -397,7 +397,9 @@ function renderSummary(visible) {
       ? '적용 안 함'
       : (dataset ? `${NUM.format(dataset.keywordCount)}개` : NONE)),
   ];
-  $('summary').replaceChildren(...cards.filter(Boolean));
+  const shown = cards.filter(Boolean);
+  $('summary').dataset.count = String(shown.length);
+  $('summary').replaceChildren(...shown);
 }
 
 function renderList(visible) {
