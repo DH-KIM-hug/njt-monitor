@@ -1085,3 +1085,138 @@ a {
     scroll-behavior: auto !important;
   }
 }
+
+/* ───────── 화면 다듬기 (눈에 띄는 변화): 파란 알약 탭, 카드 강조선, 그림자, 옅은 바탕, 로고, 돋보기 ───────── */
+
+:root {
+  --page-bg: #f4f6fb;
+  --shadow-lift: 0 1px 2px rgba(17, 24, 39, 0.04), 0 8px 22px rgba(30, 64, 175, 0.07);
+}
+
+body {
+  background: var(--page-bg);
+}
+
+.site-header {
+  background: linear-gradient(180deg, #ffffff 0%, #f8faff 100%);
+  box-shadow: 0 1px 0 var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-mark {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
+}
+
+.brand-title {
+  font-size: 22px;
+  font-weight: 800;
+}
+
+/* 탭: 밑줄 대신 선택한 탭이 파란 알약으로 바뀝니다 */
+.tabs {
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--shadow-lift);
+}
+
+.tabs button {
+  border-radius: 10px;
+  transition: background-color 180ms ease-out, color 180ms ease-out;
+}
+
+.tabs button::after {
+  display: none;
+}
+
+.tabs button[aria-selected="true"] {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.info-bar {
+  border: 0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--shadow-lift);
+}
+
+/* 요약 카드: 흰 바탕, 그림자, 위쪽 색 강조선 (종류마다 색이 다릅니다) */
+.card {
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: var(--shadow-lift);
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  background: var(--accent);
+}
+
+.card[data-kind="total"]::before { background: #64748b; }
+.card[data-kind="budget"]::before { background: #0891b2; }
+.card[data-kind="soon"]::before { background: #d97706; }
+.card[data-kind="keywords"]::before { background: #059669; }
+
+.card-value {
+  color: var(--ink);
+}
+
+/* 검색창: 왼쪽에 돋보기 */
+.search input {
+  padding-left: 40px;
+  background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M21 21l-4.3-4.3'/%3E%3C/svg%3E") no-repeat 14px center / 16px 16px;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+  border-color: transparent;
+  box-shadow: 0 6px 16px rgba(29, 78, 216, 0.25);
+}
+
+.btn-primary:hover {
+  background: linear-gradient(135deg, #1e40af, #2563eb);
+}
+
+.older-block {
+  border: 0;
+  border-radius: 14px;
+  box-shadow: var(--shadow-lift);
+}
+
+/* 넓은 화면의 표: 머리글에 옅은 파란 바탕, 행에 마우스를 올리면 옅게 강조 (카드 목록 화면에는 적용하지 않습니다) */
+@media (min-width: 1100px) {
+  .table-wrap {
+    border: 0;
+    border-radius: 14px;
+    box-shadow: var(--shadow-lift);
+  }
+
+  .grid th {
+    background: #f1f5ff;
+    color: #475569;
+  }
+
+  .item-row:hover td {
+    background: #f7faff;
+  }
+}

@@ -416,9 +416,9 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
 
     // 3. 밑줄: 선택된 탭만 펼쳐집니다.
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const underline = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s), '::after').transform, sel);
-    assert.match(await underline('#tab-bids'), /^matrix\(1,/);
-    assert.match(await underline('#tab-prespecs'), /^matrix\(0,/);
+    const tabBackground = (sel) => page.evaluate((s) => getComputedStyle(document.querySelector(s)).backgroundColor, sel);
+    assert.notEqual(await tabBackground('#tab-bids'), 'rgba(0, 0, 0, 0)', '선택된 탭은 파란 배경으로 보여야 함');
+    assert.equal(await tabBackground('#tab-prespecs'), 'rgba(0, 0, 0, 0)', '선택되지 않은 탭은 배경이 없어야 함');
 
     // 4. 움직임 줄이기 설정: 패널이 나타나지 않습니다.
     const calm = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
@@ -428,7 +428,7 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
     await calm.click('#tab-bids');
     await calm.waitForSelector('#list tbody tr.item-row');
     assert.equal(await calm.evaluate(() => window.__panelMotion), 0, '움직임 줄이기 설정에서는 패널이 움직이지 않아야 함');
-    const tabDuration = await calm.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#tab-bids'), '::after').transitionDuration));
+    const tabDuration = await calm.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#tab-bids')).transitionDuration));
     assert.ok(tabDuration < 0.001, '움직임 줄이기 설정에서는 밑줄 전환도 꺼져야 함');
     await calm.close();
 

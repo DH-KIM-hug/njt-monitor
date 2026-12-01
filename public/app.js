@@ -420,8 +420,16 @@ function renderTabInfo() {
   $('tab-info').replaceChildren(bar, ...extra);
 }
 
+function cardKind(label) {
+  if (label.startsWith('마감 임박')) return 'soon';
+  if (label.startsWith('최대 예산')) return 'budget';
+  if (label.startsWith('적용 키워드')) return 'keywords';
+  if (label.startsWith('전체 조회')) return 'total';
+  return 'count';
+}
+
 function summaryCard(label, value) {
-  return el('div', { className: 'card' }, [
+  return el('div', { className: 'card', 'data-kind': cardKind(label) }, [
     el('div', { className: 'card-label' }, label),
     el('div', { className: 'card-value' }, value),
   ]);
