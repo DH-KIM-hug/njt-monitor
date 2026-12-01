@@ -12,7 +12,8 @@
 * 로컬 화면 (`src/server.js`, `public/`): `127.0.0.1`에서만 듣고, 기본 포트가 쓰이면 다음 빈 포트를 씁니다. 새로고침, 종료 버튼, 참여업체 펼치기, 업체 이력을 제공합니다.
 * GitHub Pages (`scripts/build-pages.js`, `.github/workflows/pages.yml`): 정적 읽기 전용 페이지입니다. 연락처와 대표자 이름을 빼고, 배포 전에 인증키 흔적이 없는지 검사합니다.
 * 버블 띠 (`public/vendor/bubbles.js`, PixiJS 8.23.0, MIT): 지금 보는 자료를 예산 크기의 원으로 그립니다. 주황색은 마감 3일 이내이고, 원을 누르면 표에서 그 항목을 찾습니다. WebGL을 쓸 수 없으면 띠만 숨깁니다. 원 파일은 `vendor-src/`에서 `npm run build:vendor`로 다시 만듭니다. 띠를 빼려면 `index.html`의 `#band-wrap`과 `app.js`의 `renderBand` 호출을 지우면 됩니다.
-* 테스트: `npm test` (97개). 수집기는 가짜 응답으로, 화면은 헤드리스 브라우저로 확인합니다.
+* 파비콘: `public/favicon.svg`가 원본입니다. `favicon-32.png`, `favicon.ico`(16·32·48), `apple-touch-icon.png`(180, 모서리 없음)은 그 SVG를 Chromium으로 그린 파일입니다. SVG를 고치면 같은 방식으로 다시 그려 주세요.
+* 테스트: `npm test` (99개). 수집기는 가짜 응답으로, 화면은 헤드리스 브라우저로 확인합니다.
 
 **아직 안 된 것**
 * 실제 API 호출 검수: 개발 샌드박스에서 `apis.data.go.kr` 접속이 차단되어 실제 응답으로 확인하지 못했습니다. GitHub Actions(인터넷 접속 가능)에서 수집하면 실제 응답으로 확인할 수 있습니다.
