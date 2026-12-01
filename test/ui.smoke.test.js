@@ -234,7 +234,7 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
   }
 });
 
-test('표 열: 발주기관과 공고기관은 빼고 수요기관만 보여준다', async (t) => {
+test('표 열: 기관 열은 하나만 보여준다 (사전규격, 입찰공고, 개찰결과는 수요기관, 발주계획은 발주기관)', async (t) => {
   let chromium;
   try {
     ({ chromium } = require('playwright'));
@@ -262,6 +262,9 @@ test('표 열: 발주기관과 공고기관은 빼고 수요기관만 보여준�
     await page.click('#tab-results');
     await page.waitForSelector('#list tbody tr.item-row');
     assert.deepEqual(await headers(), ['공고명', '수요기관', '예산', '개찰', '낙찰 업체', '참여']);
+    await page.click('#tab-orderplans');
+    await page.waitForSelector('#list tbody tr.item-row');
+    assert.deepEqual(await headers(), ['사업명', '발주기관', '발주 예정', '금액', '계약 방식', '게시일']);
   } finally {
     if (browser) await browser.close();
     server.close();

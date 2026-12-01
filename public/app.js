@@ -298,7 +298,6 @@ const COLUMNS = {
   orderplans: [
     ['사업명', (x) => nameBlock(x.name, null, x.id)],
     ['발주기관', (x) => text(x.orderInstt)],
-    ['총괄기관', (x) => text(x.totalMngInstt)],
     ['발주 예정', (x) => text(x.orderYm)],
     ['금액', (x) => fmtMoney(x.budget)],
     ['계약 방식', (x) => oneLine([x.contractMethod, x.procurementMethod])],
