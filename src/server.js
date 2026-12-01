@@ -263,17 +263,23 @@ async function createServer(options = {}) {
     } catch {
       return sendText(res, 400, '잘못된 요청입니다.');
     }
+    // 널 문자가 든 경로는 파일 시스템 호출을 깨뜨리므로 먼저 막습니다.
+    if (relative.includes('\0')) return sendText(res, 400, '잘못된 요청입니다.');
     const file = path.resolve(publicDir, relative);
     if (!file.startsWith(publicDir + path.sep)) return sendText(res, 404, '없는 파일입니다.');
-    fs.stat(file, (err, stat) => {
-      if (err || !stat.isFile()) return sendText(res, 404, '없는 파일입니다.');
-      baseHeaders(res);
-      res.setHeader('Content-Type', MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
-      res.setHeader('Content-Length', stat.size);
-      res.writeHead(200);
-      if (req.method === 'HEAD') return res.end();
-      return fs.createReadStream(file).pipe(res);
-    });
+    let stat;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      return sendText(res, 404, '없는 파일입니다.');
+    }
+    if (!stat.isFile()) return sendText(res, 404, '없는 파일입니다.');
+    baseHeaders(res);
+    res.setHeader('Content-Type', MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
+    res.setHeader('Content-Length', stat.size);
+    res.writeHead(200);
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).pipe(res);
     return undefined;
   }
 

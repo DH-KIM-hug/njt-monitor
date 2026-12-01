@@ -136,6 +136,9 @@ function parseBody(text, httpStatus) {
     throw new CollectError(`${CATEGORY_TEXT.response} (JSON 파싱 실패)`);
   }
 
+  if (json === null || typeof json !== 'object' || Array.isArray(json)) {
+    throw new CollectError(`${CATEGORY_TEXT.response} (JSON 형식 오류)`);
+  }
   const roots = Object.keys(json);
   if (roots.length !== 1) throw new CollectError(`${CATEGORY_TEXT.response} (최상위 키 구조)`);
   if (roots[0] !== 'response') {
@@ -262,6 +265,12 @@ async function fetchAllPages({
   const pageNos = Array.from({ length: pages - 1 }, (_, i) => i + 2);
   const rest = await mapLimit(pageNos, MAX_CONCURRENCY, async (pageNo) => {
     const page = await requestPage({ ...common, pageNo });
+    // 총건수 안쪽의 페이지가 비어 있으면 실패입니다 (README §6.1). 총건수 밖이면 정상 끝입니다.
+    if (page.emptyWithTotal && (pageNo - 1) * PAGE_SIZE < page.totalCount) {
+      throw new CollectError(`${CATEGORY_TEXT.response} (${pageNo}페이지 items 없음, 총건수 ${page.totalCount})`, {
+        tab, range,
+      });
+    }
     onPage(pageNo, pages, total);
     return page;
   });

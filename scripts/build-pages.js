@@ -61,7 +61,6 @@ function forbiddenTexts(serviceKey) {
     ['ServiceKey', 'ServiceKey 문자열'],
     ['apis.data.go.kr', '공공데이터 API 주소'],
     ['NJT_SERVICE_KEY=', '환경변수 설정 문자열'],
-    [['jrmh', 'URIS'].join(''), '인증키 값의 앞부분'],
     ['"contact"', '연락처 필드'],
     ['"ceoName"', '대표자 이름 필드'],
   ];
@@ -98,6 +97,12 @@ function buildSite({
     throw new Error('public/index.html 이 없어 정적 페이지를 만들 수 없습니다.');
   }
 
+  // 출력 폴더가 프로젝트 폴더이거나 그 상위이면 지우면 안 되므로 먼저 거부합니다.
+  const resolvedOut = path.resolve(outDir);
+  const resolvedRoot = path.resolve(rootDir);
+  if (resolvedRoot === resolvedOut || resolvedRoot.startsWith(resolvedOut + path.sep)) {
+    throw new Error('출력 폴더가 프로젝트 폴더를 포함하고 있어 지울 수 없습니다. 다른 폴더를 지정하세요.');
+  }
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
   fs.cpSync(publicDir, outDir, { recursive: true });

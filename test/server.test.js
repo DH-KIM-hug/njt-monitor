@@ -178,6 +178,19 @@ test('키워드 API는 기본 설정의 611개와 제외 5개를 돌려준다', 
   }
 });
 
+test('경로에 널 문자(%00)가 있어도 서버가 죽지 않고 400을 준다', async () => {
+  const { app, dataDir } = await start();
+  try {
+    const bad = await call(app.port, 'GET', '/%00');
+    assert.equal(bad.status, 400);
+    const after = await call(app.port, 'GET', '/api/meta');
+    assert.equal(after.status, 200, '요청 뒤에도 서버가 계속 응답해야 함');
+  } finally {
+    await app.close();
+    cleanup(dataDir);
+  }
+});
+
 test('화면 파일과 보안 헤더를 준다', async () => {
   const { app, dataDir } = await start();
   try {

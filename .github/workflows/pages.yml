@@ -45,6 +45,8 @@ jobs:
           fi
 
       - name: 정적 페이지 만들기
+        env:
+          NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
         run: node scripts/build-pages.js --raw .cache/data --out _site
 
       - name: Pages 설정 확인

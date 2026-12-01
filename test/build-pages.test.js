@@ -110,6 +110,17 @@ test('ServiceKey 문자열이 있으면 빌드를 실패시킨다', () => {
   });
 });
 
+test('출력 폴더가 프로젝트 폴더이거나 그 상위이면 지우지 않고 실패한다', () => {
+  withDirs(({ raw }) => {
+    makeRaw(raw);
+    assert.throws(
+      () => buildSite({ rawDir: raw, outDir: ROOT, rootDir: ROOT, now: NOW, env: {} }),
+      /프로젝트 폴더/,
+    );
+    assert.ok(fs.existsSync(path.join(ROOT, 'package.json')), '프로젝트 파일이 남아 있어야 함');
+  });
+});
+
 test('index.html에 데스크톱 모드 표시가 없으면 빌드를 실패시킨다', () => {
   withDirs(({ base, raw, out }) => {
     makeRaw(raw);

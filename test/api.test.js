@@ -99,6 +99,11 @@ test('parseBody: HTTP 상태별 범주', () => {
   assert.throws(() => parseBody('', 400), (e) => e.category === 'request' && !e.retryable);
 });
 
+test('parseBody: JSON 본문이 null이거나 배열이면 네트워크가 아니라 응답 형식 오류', () => {
+  assert.throws(() => parseBody('null', 200), (e) => e.category === 'response' && e.retryable === false);
+  assert.throws(() => parseBody('[1,2]', 200), (e) => e.category === 'response');
+});
+
 test('parseBody: XML 오류 응답의 returnReasonCode를 읽음, 잘못된 JSON과 빈 응답은 response', () => {
   const xml = '<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>';
   assert.throws(() => parseBody(xml, 200), (e) => e.category === 'auth' && e.code === '30');
@@ -210,13 +215,25 @@ test('fetchAllPages: 1페이지가 총건수 양수인데 items 없으면 실패
   );
 });
 
-test('fetchAllPages: 후속 페이지가 비어 있어도 나머지는 살리고 실패로 보지 않음 (건수 변동 허용)', async () => {
+test('fetchAllPages: 총건수 안쪽의 후속 페이지가 비어 있으면 실패 (README §6.1)', async () => {
   const fetchImpl = fakeFetch((url) => {
     const p = Number(new URL(url).searchParams.get('pageNo'));
     return json(ok(p === 2 ? [] : [{ id: `p${p}` }], 1500));
   });
+  await assert.rejects(
+    fetchAllPages({ endpoint: ENDPOINT, params: {}, key: KEY, fetchImpl, retryDelaysMs: NO_WAIT, keyOf: (x) => x.id }),
+    (e) => e.category === 'response',
+  );
+});
+
+test('fetchAllPages: 총건수 밖의 후속 페이지가 비어 있으면 정상 끝으로 본다', async () => {
+  const fetchImpl = fakeFetch((url) => {
+    const p = Number(new URL(url).searchParams.get('pageNo'));
+    if (p === 1) return json(ok(Array.from({ length: 999 }, (_, i) => ({ id: `a${i}` })), 1000));
+    return json(ok([], 500)); // 실제 총건수가 줄어 2페이지가 범위 밖이 됨
+  });
   const r = await fetchAllPages({ endpoint: ENDPOINT, params: {}, key: KEY, fetchImpl, retryDelaysMs: NO_WAIT, keyOf: (x) => x.id });
-  assert.deepEqual(r.items.map((x) => x.id), ['p1']);
+  assert.equal(r.items.length, 999);
 });
 
 test('fetchAllPages: 처리 한도를 넘는 건수는 요청을 시작하지 않고 중단', async () => {

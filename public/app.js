@@ -5,6 +5,7 @@
 
 const TABS = ['prespecs', 'bids', 'orderplans', 'results', 'openbids'];
 const STATE_TEXT = { never: '수집 기록 없음', running: '수집 중', ok: '정상', error: '실패' };
+const TAB_LABEL = { prespecs: '사전규격', bids: '입찰공고', orderplans: '발주계획', results: '개찰결과', openbids: '제한 없는 2억 미만' };
 const PAGE_SIZE = 300;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SOON_MS = 3 * DAY_MS;
@@ -225,7 +226,9 @@ function companyButton(name, bizno, groupId) {
 }
 
 function winnerCell(item) {
-  if (!item.winner) return el('span', { className: 'muted' }, '낙찰 정보 없음');
+  if (!item.winner) {
+    return el('span', { className: 'muted' }, item.status ? `낙찰자 없음 · ${item.status}` : '낙찰 정보 없음');
+  }
   return el('div', {}, [
     companyButton(item.winner.corpName, item.winner.bizno, item.id),
     el('div', { className: 'sub' }, `${fmtMoney(item.winner.amount)} · 낙찰률 ${fmtRate(item.winner.rate)}`),
@@ -239,7 +242,7 @@ function participantsCell(item) {
     className: 'linkbtn',
     'data-action': 'toggle',
     'data-id': item.id,
-    'aria-expanded': expanded,
+    'aria-expanded': String(expanded),
   }, `${item.bidders.length}곳 ${expanded ? '접기' : '보기'}`);
 }
 
@@ -365,7 +368,7 @@ function renderSummary(visible) {
     summaryCard(tab === 'results' ? '전체 조회 공고 수' : '전체 조회 건수',
       dataset ? `${NUM.format(dataset.totalScanned)}${tab === 'results' ? '건' : '건'}` : '—'),
     summaryCard('최대 예산', budgets.length ? fmtMoney(Math.max(...budgets)) : '—'),
-    tab === 'results' ? null : summaryCard('마감 임박 (72시간 이내)', `${NUM.format(soon)}건`),
+    (tab === 'results' || tab === 'orderplans') ? null : summaryCard('마감 임박 (72시간 이내)', `${NUM.format(soon)}건`),
     summaryCard('적용 키워드 수', tab === 'openbids'
       ? '적용 안 함'
       : (dataset ? `${NUM.format(dataset.keywordCount)}개` : '—')),
@@ -493,12 +496,22 @@ async function getJson(url) {
   return res.json();
 }
 
+/** 자료 파일 하나가 실패해도 나머지는 불러옵니다. 실패한 탭은 이전에 보던 자료를 그대로 둡니다. */
 async function loadDatasets() {
-  const pairs = await Promise.all(TABS.map(async (tab) => {
+  const results = await Promise.all(TABS.map(async (tab) => {
     const url = IS_STATIC ? `data/${tab}.json` : `/api/data/${tab}`;
-    return [tab, await getJson(url)];
+    try {
+      return { tab, ok: true, value: await getJson(url) };
+    } catch {
+      return { tab, ok: false };
+    }
   }));
-  for (const [tab, dataset] of pairs) state.data[tab] = dataset;
+  let failures = 0;
+  for (const result of results) {
+    if (result.ok) state.data[result.tab] = result.value;
+    else failures += 1;
+  }
+  if (failures > 0) setGlobal(`자료 ${failures}개를 불러오지 못했습니다. 이전에 보던 자료를 그대로 표시합니다.`);
 }
 
 function statusKey(status) {
@@ -548,13 +561,24 @@ async function pollStatusOnce() {
     if (changed) await loadDatasets();
     if (!state.running) {
       stopPolling();
-      if (changed) setGlobal('최신 자료를 반영했습니다.');
+      if (changed) setGlobal(resultMessage());
     }
     render();
   } catch {
+    // 한 번 실패해도 멈춘 상태로 두지 않습니다. 버튼을 풀고, 다시 눌러 확인할 수 있게 합니다.
     stopPolling();
-    setGlobal('상태를 가져오지 못했습니다. 프로그램이 실행 중인지 확인하세요.');
+    state.running = false;
+    setGlobal('상태를 가져오지 못했습니다. 잠시 후 새로고침을 눌러 다시 확인하세요.');
+    render();
   }
+}
+
+/** 실패한 탭을 이름으로 알립니다. 실패가 하나라도 있으면 '최신 자료를 반영했습니다'라고 하지 않습니다. */
+function resultMessage() {
+  if (!state.status || !state.status.tabs) return '최신 자료를 반영했습니다.';
+  const failed = TABS.filter((tab) => state.status.tabs[tab] && state.status.tabs[tab].state === 'error');
+  if (failed.length === 0) return '최신 자료를 반영했습니다.';
+  return `일부 항목이 실패했습니다 (${failed.map((tab) => TAB_LABEL[tab]).join(', ')}). 실패한 항목은 이전 자료를 보여줍니다.`;
 }
 
 function startPolling() {

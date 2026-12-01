@@ -71,7 +71,7 @@ function buildGeneralBids(raw, ctx) {
   });
 }
 
-function buildOpenBids(raw, ctx) {
+function buildOpenBids(raw) {
   const items = raw.rows.filter(t.passOpenBid).map(t.toBidItem);
   return makeDataset({
     startDate: raw.startDate,
@@ -203,47 +203,62 @@ function errorRecord(error, serviceKey) {
   };
 }
 
-async function beginTab(ctx, tab) {
-  ctx.onLog(`[${TAB_LABEL[tab]}] 수집 시작`);
-  await store.patchTabStatus(ctx.dataDir, tab, {
-    state: 'running',
-    lastAttemptAt: new Date().toISOString(),
-    error: null,
-  });
+/** 상태 파일 쓰기가 실패해도 수집 전체를 멈추지 않습니다. 이 탭의 기록만 빠집니다. */
+async function safePatch(ctx, tab, patch) {
+  try {
+    await store.patchTabStatus(ctx.dataDir, tab, patch);
+    return true;
+  } catch {
+    ctx.onLog(`[${TAB_LABEL[tab]}] 상태 파일을 쓰지 못했습니다. 수집은 계속합니다.`);
+    return false;
+  }
 }
 
-/** 성공이면 데이터 파일을 교체하고, 실패면 이전 파일을 그대로 둔 채 오류만 기록합니다. */
+async function beginTab(ctx, tab) {
+  ctx.onLog(`[${TAB_LABEL[tab]}] 수집 시작`);
+  await safePatch(ctx, tab, { state: 'running', lastAttemptAt: new Date().toISOString(), error: null });
+}
+
+/**
+ * 성공이면 데이터 파일을 교체하고, 실패면 이전 파일을 그대로 둔 채 오류만 기록합니다.
+ * 저장 중 오류도 이 탭만 실패로 처리하고, 다음 탭은 계속 수집합니다.
+ */
 async function finishTab(ctx, tab, failure, build) {
   let dataset = null;
   let error = failure;
   if (!error) {
     try {
       dataset = build();
+      await store.writeJsonAtomic(path.join(ctx.dataDir, store.TAB_FILES[tab]), dataset);
     } catch (err) {
       error = err;
     }
   }
   if (!error) {
-    await store.writeJsonAtomic(path.join(ctx.dataDir, store.TAB_FILES[tab]), dataset);
-    await store.patchTabStatus(ctx.dataDir, tab, {
+    const saved = await safePatch(ctx, tab, {
       state: 'ok',
       lastSuccessAt: dataset.fetchedAt,
       startDate: dataset.startDate,
       endDate: dataset.endDate,
       error: null,
     });
-    ctx.onLog(`[${TAB_LABEL[tab]}] 저장 완료: ${dataset.filteredCount}건 (조회 ${dataset.totalScanned}건)`);
-    return { tab, ok: true, count: dataset.filteredCount };
+    if (saved) {
+      ctx.onLog(`[${TAB_LABEL[tab]}] 저장 완료: ${dataset.filteredCount}건 (조회 ${dataset.totalScanned}건)`);
+      return { tab, ok: true, count: dataset.filteredCount };
+    }
+    error = new CollectError('상태 기록에 실패했습니다.', { category: 'response' });
   }
 
-  const typed = error instanceof CollectError
-    ? error
-    : new CollectError('예상하지 못한 내부 오류가 발생했습니다.', { category: 'response' });
-  if (!(error instanceof CollectError)) {
-    ctx.onLog(`[${TAB_LABEL[tab]}] 내부 오류(${error && error.name ? error.name : 'Error'})`);
+  // 여기서 만드는 메시지에는 파일 경로나 내부 오류 문구를 넣지 않습니다.
+  const internal = !(error instanceof CollectError);
+  const typed = internal
+    ? new CollectError('저장 또는 내부 처리 중 오류가 발생했습니다.', { category: 'response' })
+    : error;
+  if (internal) {
+    ctx.onLog(`[${TAB_LABEL[tab]}] 내부 오류(${(error && (error.code || error.name)) || 'Error'})`);
   }
   const record = errorRecord(typed, ctx.serviceKey);
-  await store.patchTabStatus(ctx.dataDir, tab, { state: 'error', error: record });
+  await safePatch(ctx, tab, { state: 'error', error: record });
   ctx.onLog(`[${TAB_LABEL[tab]}] 실패: ${record.message}. 이전 자료를 유지합니다.`);
   return { tab, ok: false, error: record };
 }
@@ -274,7 +289,7 @@ async function runCollection(opts) {
       failure = err;
     }
     if (wanted.has('bids')) results.push(await finishTab(ctx, 'bids', failure, () => buildGeneralBids(raw, ctx)));
-    if (wanted.has('openbids')) results.push(await finishTab(ctx, 'openbids', failure, () => buildOpenBids(raw, ctx)));
+    if (wanted.has('openbids')) results.push(await finishTab(ctx, 'openbids', failure, () => buildOpenBids(raw)));
   }
 
   const steps = [
