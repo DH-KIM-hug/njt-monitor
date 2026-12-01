@@ -233,3 +233,38 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('표 열: 발주기관과 공고기관은 빼고 수요기관만 보여준다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-cols-'));
+  buildStaticCopy(dir);
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    const headers = () => page.$$eval('#list thead th', (ths) => ths.map((th) => th.textContent.trim()));
+
+    assert.deepEqual(await headers(), ['규격명', '수요기관', '예산', '등록일', '의견 등록 마감', '문서']);
+    await page.click('#tab-bids');
+    await page.waitForSelector('#list tbody tr.item-row');
+    assert.deepEqual(await headers(), ['공고명', '수요기관', '예산', '공고일', '마감일', '계약 방식', '첨부']);
+    await page.click('#tab-results');
+    await page.waitForSelector('#list tbody tr.item-row');
+    assert.deepEqual(await headers(), ['공고명', '수요기관', '예산', '개찰', '낙찰 업체', '참여']);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

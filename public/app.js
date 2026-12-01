@@ -280,7 +280,6 @@ function biddersTable(item) {
 const COLUMNS = {
   prespecs: [
     ['규격명', (x) => nameBlock(x.name, null, x.id)],
-    ['발주기관', (x) => text(x.orderInstt)],
     ['수요기관', (x) => text(x.demandInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['등록일', (x) => fmtDay(x.postedAt)],
@@ -289,7 +288,6 @@ const COLUMNS = {
   ],
   bids: [
     ['공고명', (x) => nameBlock(x.name, x.url, `${x.bidNtceNo}-${x.bidNtceOrd}`)],
-    ['공고기관', (x) => text(x.ntceInstt)],
     ['수요기관', (x) => text(x.dmndInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['공고일', (x) => fmtDay(x.postedAt)],
@@ -308,7 +306,6 @@ const COLUMNS = {
   ],
   results: [
     ['공고명', (x) => nameBlock(x.name, null, `${x.bidNtceNo}-${x.bidNtceOrd}`)],
-    ['공고기관', (x) => text(x.ntceInstt)],
     ['수요기관', (x) => text(x.dmndInstt)],
     ['예산', (x) => fmtMoney(x.budget)],
     ['개찰', (x) => fmtDateTime(x.openAt)],
