@@ -314,7 +314,7 @@ function buildRows(tab, items) {
 }
 
 function buildTable(tab, items) {
-  const head = el('thead', {}, el('tr', {}, COLUMNS[tab].map(([label]) => el('th', { scope: 'col' }, label))));
+  const head = el('thead', {}, el('tr', {}, COLUMNS[tab].map(([label]) => el('th', { scope: 'col', 'data-label': label }, label))));
   return el('table', { className: 'grid' }, [head, el('tbody', {}, buildRows(tab, items))]);
 }
 
@@ -330,25 +330,33 @@ function renderTabs() {
   $('panel').setAttribute('aria-labelledby', `tab-${state.tab}`);
 }
 
+function infoItem(label, value) {
+  return el('div', { className: 'info-item' }, [
+    el('div', { className: 'info-label' }, label),
+    el('div', { className: 'info-value' }, value),
+  ]);
+}
+
 function renderTabInfo() {
   const tab = state.tab;
   const dataset = state.data[tab];
   const tabStatus = state.status && state.status.tabs ? state.status.tabs[tab] : null;
   const stateKey = tabStatus ? tabStatus.state : 'never';
-  const lines = [
-    el('p', {}, [el('strong', {}, '실제 수집 기간: '), dataset ? `${fmtYmd(dataset.startDate)} ~ ${fmtYmd(dataset.endDate)}` : '—']),
-    el('p', {}, [el('strong', {}, '마지막 성공 시각: '), dataset ? fmtDateTime(dataset.fetchedAt) : '—']),
-  ];
+  const bar = el('div', { className: 'info-bar' }, [
+    infoItem('수집 기간', dataset ? `${fmtYmd(dataset.startDate)} ~ ${fmtYmd(dataset.endDate)}` : '—'),
+    infoItem('마지막 성공', dataset ? fmtDateTime(dataset.fetchedAt) : '—'),
+    infoItem('상태', el('span', { className: `state-badge state-${stateKey}` }, STATE_TEXT[stateKey] || '—')),
+  ]);
+  const extra = [];
   if (tab === 'results' && dataset && typeof dataset.rawRows === 'number') {
-    lines.push(el('p', { className: 'muted' }, `투찰 행 ${NUM.format(dataset.rawRows)}건 (공고 수와 다름)`));
+    extra.push(el('p', { className: 'muted small' }, `투찰 행 ${NUM.format(dataset.rawRows)}건 (공고 수와 다릅니다)`));
   }
-  lines.push(el('p', {}, [el('strong', {}, '상태: '), STATE_TEXT[stateKey] || '—']));
   if (tabStatus && tabStatus.error) {
     const note = dataset ? '이전 자료를 표시합니다.' : '아직 자료가 없습니다.';
-    lines.push(el('p', { className: 'error', role: 'alert' }, `${tabStatus.error.message} ${note}`));
+    extra.push(el('p', { className: 'alert', role: 'alert' }, `${tabStatus.error.message} ${note}`));
   }
-  if (!dataset) lines.push(el('p', { className: 'muted' }, '아직 수집된 자료가 없습니다.'));
-  $('tab-info').replaceChildren(...lines);
+  if (!dataset) extra.push(el('p', { className: 'muted' }, '아직 수집된 자료가 없습니다.'));
+  $('tab-info').replaceChildren(bar, ...extra);
 }
 
 function summaryCard(label, value) {
@@ -461,11 +469,9 @@ function renderKeywords() {
 
 function renderHeader() {
   const meta = state.meta;
-  $('mode-label').textContent = IS_STATIC ? '저장된 자료 보기' : '실행 중인 프로그램';
   $('version-line').textContent = meta
     ? `버전 ${meta.version} · 빌드 시각 ${fmtDateTime(meta.builtAt)}`
     : '';
-  $('static-notice').hidden = !IS_STATIC;
   $('refresh-btn').hidden = IS_STATIC;
   $('shutdown-btn').hidden = IS_STATIC;
   const refresh = $('refresh-btn');

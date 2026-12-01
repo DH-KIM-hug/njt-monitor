@@ -115,7 +115,14 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
 
     // 정적 모드: 새로고침·종료 버튼은 숨기고 안내를 보여줍니다.
     assert.equal(await page.isVisible('#refresh-btn'), false);
-    assert.equal(await page.isVisible('#static-notice'), true);
+    assert.equal(await page.locator('#static-notice').count(), 0, '안내 문구는 제거되어야 함');
+    assert.equal(await page.locator('#mode-label').count(), 0, '모드 표시는 제거되어야 함');
+    // 글꼴: Pretendard 가 실제로 적용되어야 함 (사이트 안에 포함된 파일을 사용)
+    const pretendardLoaded = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return document.fonts.check('16px Pretendard');
+    });
+    assert.equal(pretendardLoaded, true, 'Pretendard 글꼴이 적용되어야 함');
 
     // 다섯 탭
     assert.equal(await page.locator('#tabs [role="tab"]').count(), 5);
