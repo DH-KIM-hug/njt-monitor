@@ -12,7 +12,7 @@
 | `orderplans.json` | 발주계획 탭 (`Dataset<OrderPlanItem>`) | 수집기 |
 | `results.json` | 개찰결과 탭, 공고별 묶음 (`Dataset<ResultItem>`) | 수집기 |
 | `status.json` | 탭별 수집 상태 (`StatusFile`) | 수집기 |
-| `keywords.json` | 공용 키워드 (읽기 전용) `{ keywords: string[], excludeKeywords: string[] }` | 설정 파일 복사 |
+| `keywords.json` | 공용 키워드와 수요기관 조건 (읽기 전용) `{ keywords: string[], excludeKeywords: string[], demandInstitutions: string[] }` | 설정 파일 복사 |
 | `version.json` | 버전과 빌드 시각 (`VersionInfo`) | 빌드 |
 
 파일명은 `README.md` §13의 이름과 같습니다. 로컬 실행에서는 서버가 `/api/...`로 제공하고, 정적 빌드에서는 같은 이름이 `data/` 아래에 놓입니다.
@@ -199,7 +199,7 @@ type VersionInfo = {
 | `GET /api/meta` | `VersionInfo` + `keyConfigured: boolean` (키 값은 절대 반환하지 않음) |
 | `GET /api/status` | `StatusFile` + `running: boolean` |
 | `GET /api/data/:name` | `:name` ∈ `bids`, `openbids`, `prespecs`, `orderplans`, `results`. 파일이 없으면 404 `{ error: "no-data" }` |
-| `GET /api/keywords` | `{ keywords, excludeKeywords }` (읽기 전용) |
+| `GET /api/keywords` | `{ keywords, excludeKeywords, demandInstitutions }` (읽기 전용) |
 | `POST /api/refresh` | 수집 시작. 이미 실행 중이면 409 `{ running: true }`, 시작되면 202 `{ started: true }` |
 | `POST /api/shutdown` | 응답 후 서버 종료 |
 

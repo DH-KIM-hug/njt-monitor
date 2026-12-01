@@ -218,6 +218,7 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
 
     // 키워드 보기: 추가·삭제 버튼이 없어야 함
     assert.equal(await page.locator('.keywords button').count(), 0);
+    assert.match(await page.textContent('#keyword-view'), /수요기관/);
 
     // 모바일 폭에서 페이지가 가로로 흔들리지 않음
     const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);

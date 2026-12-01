@@ -481,7 +481,12 @@ function renderKeywords() {
     el('ul', { className: 'chips' }, state.keywords.keywords.map((word) => el('li', {}, word))),
     el('h3', {}, `제외 키워드 (${NUM.format(state.keywords.excludeKeywords.length)}개)`),
     el('ul', { className: 'chips' }, state.keywords.excludeKeywords.map((word) => el('li', {}, word))),
-    el('p', { className: 'muted' }, '키워드 추가와 삭제 요청은 운영자에게 요청하세요.'),
+    el('h3', {}, `수요기관 (${NUM.format((state.keywords.demandInstitutions || []).length)}개)`),
+    (state.keywords.demandInstitutions || []).length
+      ? el('ul', { className: 'chips' }, state.keywords.demandInstitutions.map((name) => el('li', {}, name)))
+      : el('p', { className: 'muted' }, '수요기관으로는 거르지 않습니다. 모든 수요기관이 통과합니다.'),
+    el('p', { className: 'muted' }, '수요기관 조건은 입찰공고, 사전규격, 개찰결과에 적용합니다. 발주계획과 제한 없는 2억 미만 탭에는 적용하지 않습니다.'),
+    el('p', { className: 'muted' }, '키워드와 수요기관의 추가, 삭제 요청은 운영자에게 요청하세요.'),
   );
 }
 

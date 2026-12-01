@@ -168,3 +168,42 @@ test('개찰결과 필터: 예산은 bssAmt → presmptPrce → rsrvtnPrce 순�
   assert.equal(t.passResultGroup(groupOf({ rsrvtnPrce: '160000000' }), KW), true);
   assert.equal(t.passResultGroup(groupOf({ bssAmt: '160000000', bidNtceNm: '단순 용역' }), KW), false);
 });
+
+/* ───────── 수요기관 조건 (운영자 설정) ───────── */
+
+const KW_INST = { keywords: ['전략', 'AI'], excludeKeywords: ['감리'], demandInstitutions: ['한국전력공사', '국토교통부'] };
+
+test('수요기관 조건: 목록이 비어 있으면 어떤 수요기관도 거르지 않는다', () => {
+  assert.equal(t.matchInstitution('아무 기관', []), true);
+  assert.equal(t.matchInstitution('', undefined), true);
+  assert.equal(t.matchInstitution('', ['  ']), true, '공백뿐인 이름은 조건으로 치지 않음');
+  assert.equal(t.passGeneralBid(bidRaw({ dmndInsttNm: '아무 기관' }), KW), true);
+});
+
+test('수요기관 조건: 목록 이름을 포함하면 통과하고, 공백과 대소문자는 무시한다', () => {
+  assert.equal(t.matchInstitution('한국전력공사 본사', ['한국전력공사']), true);
+  assert.equal(t.matchInstitution('한국 전력 공사', ['한국전력공사']), true);
+  assert.equal(t.matchInstitution('KISA 본원', ['kisa']), true);
+  assert.equal(t.matchInstitution('경기도청', ['한국전력공사', '국토교통부']), false);
+});
+
+test('수요기관 조건: 수요기관 이름이 없으면 목록이 있을 때 제외한다', () => {
+  assert.equal(t.matchInstitution('', ['한국전력공사']), false);
+  assert.equal(t.matchInstitution(null, ['한국전력공사']), false);
+});
+
+test('수요기관 조건: 일반 입찰, 사전규격, 개찰결과에 적용하고 2억 미만 탭에는 적용하지 않는다', () => {
+  assert.equal(t.passGeneralBid(bidRaw({ dmndInsttNm: '경기도청' }), KW_INST), false);
+  assert.equal(t.passGeneralBid(bidRaw({ dmndInsttNm: '한국전력공사 본사' }), KW_INST), true);
+
+  const spec = { bsnsDivNm: '일반용역', asignBdgtAmt: '200000000', prdctClsfcNoNm: '전략 수립', rlDminsttNm: '경기도청' };
+  assert.equal(t.passPreSpec(spec, KW_INST), false);
+  assert.equal(t.passPreSpec({ ...spec, rlDminsttNm: '국토교통부 항공' }, KW_INST), true);
+
+  const group = { rows: [{ bidNtceNm: '전략 과제', bssAmt: '200000000', dmndInsttNm: '경기도청' }] };
+  assert.equal(t.passResultGroup(group, KW_INST), false);
+  assert.equal(t.passResultGroup({ rows: [{ ...group.rows[0], dmndInsttNm: '한국전력공사' }] }, KW_INST), true);
+
+  // 2억 미만 탭은 키워드와 수요기관 조건을 쓰지 않습니다 (README §8)
+  assert.equal(t.passOpenBid(bidRaw({ dmndInsttNm: '경기도청', asignBdgtAmt: '100000000' })), true);
+});

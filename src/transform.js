@@ -70,6 +70,19 @@ function matchKeywords(text, include, exclude) {
   return include.some((k) => t.includes(k));
 }
 
+/**
+ * 수요기관 조건(운영자 설정, 설정 파일의 demandInstitutions): 목록이 비어 있으면 거르지 않습니다.
+ * 목록이 있으면 수요기관 이름이 목록의 이름 중 하나를 포함해야 합니다. 공백과 대소문자는 무시합니다.
+ */
+function matchInstitution(name, list) {
+  const squash = (s) => str(s).replace(/\s+/g, '').toLowerCase();
+  const needles = (Array.isArray(list) ? list : []).map(squash).filter(Boolean);
+  if (needles.length === 0) return true;
+  const target = squash(name);
+  if (target === '') return false;
+  return needles.some((needle) => target.includes(needle));
+}
+
 function passGeneralBid(raw, kw) {
   if (str(raw.bsnsDivNm) !== '용역') return false;
   if (!['일반경쟁', '제한경쟁'].includes(str(raw.cntrctCnclsMthdNm))) return false;
@@ -77,7 +90,8 @@ function passGeneralBid(raw, kw) {
   if (str(raw.bidNtceSttusNm) === '취소공고') return false;
   const budget = bidBudget(raw);
   if (budget === null || budget < GENERAL_MIN_BUDGET) return false;
-  return matchKeywords(raw.bidNtceNm, kw.keywords, kw.excludeKeywords);
+  if (!matchKeywords(raw.bidNtceNm, kw.keywords, kw.excludeKeywords)) return false;
+  return matchInstitution(raw.dmndInsttNm, kw.demandInstitutions);
 }
 
 /** 제한 없는 2억 미만 탭 (README §8). 키워드와 1.5억 하한은 적용하지 않습니다. */
@@ -131,7 +145,8 @@ function passPreSpec(raw, kw) {
   if (str(raw.bsnsDivNm) !== '일반용역') return false;
   const budget = positiveNumber(raw.asignBdgtAmt);
   if (budget === null || budget < GENERAL_MIN_BUDGET) return false;
-  return matchKeywords(raw.prdctClsfcNoNm, kw.keywords, kw.excludeKeywords);
+  if (!matchKeywords(raw.prdctClsfcNoNm, kw.keywords, kw.excludeKeywords)) return false;
+  return matchInstitution(raw.rlDminsttNm, kw.demandInstitutions);
 }
 
 function toPreSpecItem(raw) {
@@ -242,7 +257,8 @@ function groupBudget(rows) {
 function passResultGroup(group, kw) {
   const budget = groupBudget(group.rows);
   if (budget === null || budget < GENERAL_MIN_BUDGET) return false;
-  return matchKeywords(firstStr(group.rows, 'bidNtceNm'), kw.keywords, kw.excludeKeywords);
+  if (!matchKeywords(firstStr(group.rows, 'bidNtceNm'), kw.keywords, kw.excludeKeywords)) return false;
+  return matchInstitution(firstStr(group.rows, 'dmndInsttNm'), kw.demandInstitutions);
 }
 
 function toResultItem(group) {
@@ -315,6 +331,7 @@ module.exports = {
   safeHttpUrl,
   bizno,
   matchKeywords,
+  matchInstitution,
   passGeneralBid,
   passOpenBid,
   toBidItem,
