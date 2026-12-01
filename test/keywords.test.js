@@ -51,34 +51,8 @@ test('형식이 잘못되었거나 포함 키워드가 비어 있으면 설정 �
 test('공백 제거와 중복 제거', () => {
   const { file, dir } = tempFile('{"keywords": [" 전략 ", "전략", "", "AI"], "excludeKeywords": []}');
   try {
-    assert.deepEqual(loadKeywords(file), { keywords: ['전략', 'AI'], excludeKeywords: [], demandInstitutions: [] });
+    assert.deepEqual(loadKeywords(file), { keywords: ['전략', 'AI'], excludeKeywords: [] });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('수요기관 목록: 공백과 중복을 정리하고, 없으면 빈 목록', () => {
-  const { file, dir } = tempFile('{"keywords": ["전략"], "demandInstitutions": [" 한국전력공사 ", "한국전력공사", ""]}');
-  try {
-    assert.deepEqual(loadKeywords(file).demandInstitutions, ['한국전력공사']);
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  const none = tempFile('{"keywords": ["전략"]}');
-  try {
-    assert.deepEqual(loadKeywords(none.file).demandInstitutions, []);
-  } finally {
-    fs.rmSync(none.dir, { recursive: true, force: true });
-  }
-});
-
-test('수요기관 목록이 문자열 배열이 아니면 설정 오류', () => {
-  for (const text of ['{"keywords": ["전략"], "demandInstitutions": "한국전력공사"}', '{"keywords": ["전략"], "demandInstitutions": [1]}']) {
-    const { file, dir } = tempFile(text);
-    try {
-      assert.throws(() => loadKeywords(file), (err) => err instanceof CollectError && err.category === 'config', text);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
   }
 });

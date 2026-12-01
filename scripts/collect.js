@@ -53,7 +53,7 @@ async function main() {
   const dataDir = args.data || process.env.NJT_DATA_DIR || path.join(ROOT, 'data');
   const onLog = (line) => console.log(redact(line, key));
 
-  console.log(`수집 시작 (키워드 ${keywords.keywords.length}개, 제외 ${keywords.excludeKeywords.length}개, 수요기관 ${keywords.demandInstitutions.length}개)`);
+  console.log(`수집 시작 (키워드 ${keywords.keywords.length}개, 제외 ${keywords.excludeKeywords.length}개)`);
   const result = await collectAll({ serviceKey: key, keywords, dataDir, onLog, tabs });
   console.log(result.ok ? '모든 항목 수집 완료' : '일부 항목이 실패했습니다. 실패한 항목은 이전 자료를 유지합니다.');
   return result.ok ? 0 : 1;

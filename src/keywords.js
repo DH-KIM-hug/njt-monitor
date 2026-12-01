@@ -22,7 +22,7 @@ function cleanList(list, field) {
 /**
  * 키워드 설정을 읽고 검증합니다. 파일이 없거나 손상되면 빈 목록으로 바꾸지 않고 오류를 던집니다
  * (README §12: 빈 목록이면 모든 공고가 통과하므로).
- * @returns {{ keywords: string[], excludeKeywords: string[], demandInstitutions: string[] }}
+ * @returns {{ keywords: string[], excludeKeywords: string[] }}
  */
 function loadKeywords(file) {
   let text;
@@ -42,11 +42,10 @@ function loadKeywords(file) {
   }
   const keywords = cleanList(json.keywords, 'keywords');
   const excludeKeywords = cleanList(json.excludeKeywords ?? [], 'excludeKeywords');
-  const demandInstitutions = cleanList(json.demandInstitutions ?? [], 'demandInstitutions');
   if (keywords.length === 0) {
     throw new CollectError('포함 키워드가 비어 있습니다. 설정을 확인하세요.', { category: 'config' });
   }
-  return { keywords, excludeKeywords, demandInstitutions };
+  return { keywords, excludeKeywords };
 }
 
 module.exports = { loadKeywords };

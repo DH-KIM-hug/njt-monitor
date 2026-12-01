@@ -172,7 +172,6 @@ test('키워드 API는 기본 설정의 611개와 제외 5개를 돌려준다', 
     const body = JSON.parse(res.text);
     assert.equal(body.keywords.length, 611);
     assert.equal(body.excludeKeywords.length, 5);
-    assert.deepEqual(body.demandInstitutions, []);
   } finally {
     await app.close();
     cleanup(dataDir);
