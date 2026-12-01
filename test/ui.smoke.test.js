@@ -233,3 +233,87 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('버블 띠: 원을 그리고, 올리면 설명이 나오고, 누르면 표에서 그 항목을 찾는다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-band-'));
+  buildStaticCopy(dir);
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+    page.on('pageerror', (err) => errors.push(err.message));
+
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    await page.waitForFunction(() => document.getElementById('band').dataset.state !== 'loading', null, { timeout: 20000 });
+    const hasWebgl = await page.evaluate(() => {
+      const c = document.createElement('canvas');
+      return Boolean(c.getContext('webgl2') || c.getContext('webgl'));
+    });
+    if (!hasWebgl) {
+      // WebGL 이 없으면 띠만 숨기고, 표는 그대로 나와야 합니다.
+      assert.equal(await page.getAttribute('#band', 'data-state'), 'off');
+      assert.equal(await page.isVisible('#band-wrap'), false);
+      assert.deepEqual(errors, []);
+      return;
+    }
+
+    assert.equal(await page.getAttribute('#band', 'data-state'), 'ready');
+    assert.equal(await page.isVisible('#band-wrap'), true);
+    assert.equal(await page.locator('#band canvas[aria-hidden="true"]').count(), 1);
+    await page.waitForFunction(() => document.getElementById('band').dataset.count !== undefined, null, { timeout: 5000 });
+    const rows = await page.locator('#list tbody tr.item-row').count();
+    assert.equal(Number(await page.getAttribute('#band', 'data-count')), rows, '띠의 원 수는 표의 항목 수와 같아야 함');
+
+    // 가운데에는 가장 큰 원이 있습니다. 올리면 설명 말풍선이 나와야 합니다.
+    const box = await page.locator('#band').boundingBox();
+    const cx = box.x + box.width / 2;
+    const cy = box.y + box.height / 2;
+    let shown = false;
+    for (let i = 0; i < 30 && !shown; i += 1) {
+      await page.mouse.move(cx + (i % 3), cy);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      shown = await page.isVisible('#band-tip');
+    }
+    assert.ok(shown, '가운데 원에 마우스를 올리면 설명이 보여야 함');
+    const tipText = await page.textContent('#band-tip');
+    assert.ok(tipText && !/undefined|NaN/.test(tipText), `설명 문구: ${tipText}`);
+
+    // 누르면 표에서 그 항목을 찾아 강조합니다.
+    await page.mouse.click(cx, cy);
+    await page.waitForSelector('#list tr.item-row.is-focus', { timeout: 3000 });
+
+    // 입찰공고 탭으로 바꾸면 띠도 같이 바뀝니다.
+    await page.click('#tab-bids');
+    await page.waitForSelector('#list tbody tr.item-row');
+    const bidRows = await page.locator('#list tbody tr.item-row').count();
+    await page.waitForFunction((n) => document.getElementById('band').dataset.count === String(n), bidRows, { timeout: 5000 });
+    assert.match(await page.textContent('#band-legend'), /예산/);
+
+    // 움직임을 줄이는 설정에서도 띠가 그려져야 합니다.
+    const calm = await browser.newPage({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    const calmErrors = [];
+    calm.on('pageerror', (err) => calmErrors.push(err.message));
+    await calm.goto(`http://127.0.0.1:${port}/`);
+    await calm.waitForFunction(() => document.getElementById('band').dataset.state === 'ready', null, { timeout: 20000 });
+    await calm.close();
+    assert.deepEqual(calmErrors, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

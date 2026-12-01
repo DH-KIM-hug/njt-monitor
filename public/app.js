@@ -321,7 +321,7 @@ COLUMNS.openbids = COLUMNS.bids;
 function buildRows(tab, items) {
   const rows = [];
   for (const item of items) {
-    rows.push(el('tr', { className: 'item-row' }, COLUMNS[tab].map(([label, build]) => el('td', { 'data-label': label }, build(item)))));
+    rows.push(el('tr', { className: 'item-row', 'data-key': item.id }, COLUMNS[tab].map(([label, build]) => el('td', { 'data-label': label }, build(item)))));
     if (tab === 'results' && state.expanded.has(item.id)) {
       rows.push(el('tr', { className: 'detail-row' }, el('td', { colspan: COLUMNS.results.length }, biddersTable(item))));
     }
@@ -502,6 +502,146 @@ function setGlobal(message) {
   $('global-status').textContent = message;
 }
 
+/* ───────── 버블 띠 (PixiJS): 지금 보는 자료를 예산 크기의 원으로 보여 줍니다. 표가 본문이고, 띠는 보조입니다. ───────── */
+
+let bandState = 'loading'; // loading | ready | off
+let bandReady = null;
+let bandSignature = '';
+let focusTimer = null;
+
+function clampTo(value, low, high) {
+  return Math.max(low, Math.min(high, value));
+}
+
+function loadBubbleScript() {
+  return new Promise((resolve, reject) => {
+    if (window.NJTBubbles) {
+      resolve();
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = 'vendor/bubbles.js';
+    script.onload = () => resolve();
+    script.onerror = () => reject(new Error('bubbles'));
+    document.head.appendChild(script);
+  });
+}
+
+/** 띠는 자료가 처음 보일 때 불러옵니다. 실패하면 띠만 숨기고 표는 그대로 둡니다. */
+function ensureBand() {
+  if (!bandReady) {
+    bandReady = loadBubbleScript()
+      .then(() => window.NJTBubbles.mount($('band'), { onHover: showBandTip, onSelect: focusRow }))
+      .then((api) => {
+        bandState = 'ready';
+        $('band').dataset.state = 'ready';
+        return api;
+      })
+      .catch(() => {
+        bandState = 'off';
+        $('band').dataset.state = 'off';
+        $('band-wrap').hidden = true;
+        return null;
+      });
+  }
+  return bandReady;
+}
+
+/** 원 하나에 필요한 값입니다. 표의 열과 같은 자료를 씁니다. */
+function bandItems(visible) {
+  const seen = new Set();
+  const items = [];
+  for (const item of visible) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    const soon = isDeadlineSoon(item);
+    let deadline = '';
+    if (deadlineTime(item) !== null) {
+      deadline = `${soon ? '마감 임박, ' : '마감 '}${fmtDateTime(item.deadlineAt)}`;
+    }
+    items.push({
+      id: item.id,
+      value: typeof item.budget === 'number' && item.budget > 0 ? item.budget : 0,
+      urgent: soon,
+      label: item.name || '(이름 없음)',
+      budgetText: `예산 ${fmtMoney(item.budget)}`,
+      deadlineText: deadline,
+    });
+  }
+  return items;
+}
+
+function bandLegend(total, placed) {
+  const count = placed === total
+    ? `조건에 맞는 ${NUM.format(total)}건을 모두 그렸습니다.`
+    : `조건에 맞는 ${NUM.format(total)}건 중 예산이 큰 ${NUM.format(placed)}건을 그렸습니다.`;
+  return `원이 클수록 예산이 큽니다. 주황색은 마감 3일 이내입니다. 원을 누르면 표에서 그 항목을 찾습니다. ${count}`;
+}
+
+function renderBand(visible) {
+  const wrap = $('band-wrap');
+  if (bandState === 'off') {
+    wrap.hidden = true;
+    return;
+  }
+  const items = bandItems(visible);
+  wrap.hidden = items.length === 0;
+  if (items.length === 0) return;
+  const signature = JSON.stringify(items.map((item) => [item.id, item.value, item.urgent]));
+  ensureBand().then((api) => {
+    if (!api) return;
+    if (signature !== bandSignature) {
+      $('band').dataset.count = String(api.setItems(items));
+      bandSignature = signature;
+    }
+    $('band-legend').textContent = bandLegend(items.length, Number($('band').dataset.count) || 0);
+  });
+}
+
+/** 원에 마우스를 올리면 설명 말풍선을 보여 줍니다. 말풍선은 띠 안에 머물도록 위치를 맞춥니다. */
+function showBandTip(hit) {
+  const tip = $('band-tip');
+  if (!hit) {
+    tip.hidden = true;
+    return;
+  }
+  const data = hit.data;
+  tip.replaceChildren(
+    el('div', { className: 'band-tip-title' }, data.label),
+    el('div', { className: 'band-tip-line' }, data.budgetText),
+    data.deadlineText ? el('div', { className: 'band-tip-line' }, data.deadlineText) : null,
+  );
+  tip.hidden = false;
+  const host = $('band');
+  const left = clampTo(hit.x - tip.offsetWidth / 2, 4, host.clientWidth - tip.offsetWidth - 4);
+  let top = hit.y - hit.r - tip.offsetHeight - 8;
+  if (top < 4) top = hit.y + hit.r + 8;
+  top = clampTo(top, 0, host.clientHeight - tip.offsetHeight);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+/** 띠에서 누른 항목을 표에서 찾아 잠시 강조합니다. 표 밖의 항목이면 그 쪽 자료를 더 보여 줍니다. */
+function focusRow(id) {
+  const tab = state.tab;
+  showBandTip(null);
+  const index = visibleItems(tab).findIndex((item) => item.id === id);
+  if (index < 0) return;
+  const limit = state.limit[tab] || PAGE_SIZE;
+  if (index >= limit) {
+    state.limit[tab] = (Math.floor(index / PAGE_SIZE) + 1) * PAGE_SIZE;
+    render();
+  }
+  const row = document.querySelector(`#list tr.item-row[data-key="${CSS.escape(String(id))}"]`);
+  if (!row) return;
+  for (const old of document.querySelectorAll('#list tr.is-focus')) old.classList.remove('is-focus');
+  row.classList.add('is-focus');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  row.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
+  clearTimeout(focusTimer);
+  focusTimer = setTimeout(() => row.classList.remove('is-focus'), 2200);
+}
+
 function render() {
   renderTabs();
   const visible = visibleItems(state.tab);
@@ -509,6 +649,7 @@ function render() {
   renderSummary(visible);
   renderCompany();
   renderList(visible);
+  renderBand(visible);
   renderHeader();
 }
 

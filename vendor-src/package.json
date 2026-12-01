@@ -1,0 +1,13 @@
+{
+  "name": "njt-vendor-src",
+  "version": "1.0.0",
+  "private": true,
+  "description": "화면의 버블 띠(PixiJS 8.23.0, MIT) 원본과 빌드 설정입니다. 결과물은 public/vendor/bubbles.js 입니다.",
+  "scripts": {
+    "build": "esbuild bubbles/entry.js --bundle --minify --format=iife --target=es2020 --banner:js=\"/* pixi.js 8.23.0, MIT License, see LICENSE-pixi.txt */\" --outfile=../public/vendor/bubbles.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.0",
+    "pixi.js": "8.23.0"
+  }
+}
