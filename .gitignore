@@ -1,0 +1,17 @@
+# 의존성·빌드 산출물
+node_modules/
+dist/
+_site/
+*.exe
+*.zip
+
+# 수집 결과·캐시 (개인 자료와 원본 응답을 포함할 수 있음)
+data/
+.cache/
+
+# 인증키 (절대 커밋하지 않음)
+.env
+.env.*
+!.env.example
+*.key
+service-key

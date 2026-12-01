@@ -1,0 +1,16 @@
+{
+  "name": "njt-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "나라장터 모니터 (내부용). 수집기, 로컬 화면, GitHub Pages 정적 빌드.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "collect": "node scripts/collect.js",
+    "build:pages": "node scripts/build-pages.js --raw .cache/data --out _site",
+    "test": "node --test"
+  }
+}
