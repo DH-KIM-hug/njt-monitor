@@ -1,0 +1,177 @@
+#!/usr/bin/env node
+'use strict';
+
+// GitHub Pages 용 정적 페이지를 만듭니다 (docs/CONTRACT.md '정적 빌드').
+//   node scripts/build-pages.js --raw .cache/data --out _site
+// 연락처(contact)와 대표자 이름(ceoName)은 배포본에서 뺍니다.
+// 배포 전에 인증키 흔적이 남아 있는지 검사하고, 발견하면 빌드를 실패시킵니다.
+
+const fs = require('fs');
+const path = require('path');
+const store = require('../src/store');
+const { getApiKey, loadEnvFile } = require('../src/keys');
+
+const ROOT = path.resolve(__dirname, '..');
+const PERSONAL_FIELDS = new Set(['contact', 'ceoName']);
+const TEXT_EXTENSIONS = new Set(['.html', '.js', '.css', '.json', '.txt', '.svg', '.md', '']);
+
+/** 연락처와 대표자 이름을 모든 깊이에서 제거합니다. 나머지 값은 그대로 둡니다. */
+function sanitize(value) {
+  if (Array.isArray(value)) return value.map(sanitize);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, child] of Object.entries(value)) {
+      if (PERSONAL_FIELDS.has(key)) continue;
+      out[key] = sanitize(child);
+    }
+    return out;
+  }
+  return value;
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
+function defaultStatus(now) {
+  const tabs = {};
+  for (const tab of store.TABS) {
+    tabs[tab] = { state: 'never', lastAttemptAt: null, lastSuccessAt: null, startDate: null, endDate: null, error: null };
+  }
+  return { schemaVersion: 1, updatedAt: now.toISOString(), tabs };
+}
+
+function walk(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+/** 배포 파일에 있으면 안 되는 문자열 목록. 인증키 값은 실행 환경에서만 알 수 있으므로 따로 추가합니다. */
+function forbiddenTexts(serviceKey) {
+  const rules = [
+    ['ServiceKey', 'ServiceKey 문자열'],
+    ['apis.data.go.kr', '공공데이터 API 주소'],
+    ['NJT_SERVICE_KEY=', '환경변수 설정 문자열'],
+    [['jrmh', 'URIS'].join(''), '인증키 값의 앞부분'],
+    ['"contact"', '연락처 필드'],
+    ['"ceoName"', '대표자 이름 필드'],
+  ];
+  if (serviceKey) {
+    rules.push([serviceKey, '설정된 인증키 값']);
+    rules.push([encodeURIComponent(serviceKey), '설정된 인증키 값(인코딩 형태)']);
+  }
+  return rules;
+}
+
+function scanOutput(outDir, serviceKey) {
+  const rules = forbiddenTexts(serviceKey);
+  for (const file of walk(outDir)) {
+    if (!TEXT_EXTENSIONS.has(path.extname(file).toLowerCase())) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    for (const [needle, label] of rules) {
+      // 파일 이름과 규칙 이름만 알려줍니다. 찾은 내용은 출력하지 않습니다.
+      if (text.includes(needle)) {
+        throw new Error(`배포 검사 실패: ${path.relative(outDir, file)} 에 ${label}이(가) 있어 빌드를 중단했습니다.`);
+      }
+    }
+  }
+}
+
+function buildSite({
+  rawDir = path.join(ROOT, '.cache', 'data'),
+  outDir = path.join(ROOT, '_site'),
+  rootDir = ROOT,
+  now = new Date(),
+  env = process.env,
+} = {}) {
+  const publicDir = path.join(rootDir, 'public');
+  if (!fs.existsSync(path.join(publicDir, 'index.html'))) {
+    throw new Error('public/index.html 이 없어 정적 페이지를 만들 수 없습니다.');
+  }
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.cpSync(publicDir, outDir, { recursive: true });
+
+  // 정적 모드 표시: 데스크톱 모드 표시가 정확히 한 번 있어야 바꿀 수 있습니다.
+  const indexPath = path.join(outDir, 'index.html');
+  const html = fs.readFileSync(indexPath, 'utf8');
+  const marker = 'data-mode="desktop"';
+  const occurrences = html.split(marker).length - 1;
+  if (occurrences !== 1) {
+    throw new Error(`index.html 에 ${marker} 가 정확히 한 번 있어야 합니다 (현재 ${occurrences}번).`);
+  }
+  fs.writeFileSync(indexPath, html.replace(marker, 'data-mode="static"'), 'utf8');
+
+  // 자료 파일: 있는 것만 복사합니다. 없는 탭은 화면이 '아직 자료 없음'으로 표시합니다.
+  const dataOut = path.join(outDir, 'data');
+  const copied = [];
+  for (const file of Object.values(store.TAB_FILES)) {
+    const source = path.join(rawDir, file);
+    if (!fs.existsSync(source)) continue;
+    writeJson(path.join(dataOut, file), sanitize(readJson(source)));
+    copied.push(file);
+  }
+
+  const rawStatus = path.join(rawDir, 'status.json');
+  const status = fs.existsSync(rawStatus) ? sanitize(readJson(rawStatus)) : defaultStatus(now);
+  writeJson(path.join(dataOut, 'status.json'), status);
+
+  fs.copyFileSync(path.join(rootDir, 'config', 'public-keywords.json'), path.join(dataOut, 'keywords.json'));
+  writeJson(path.join(outDir, 'version.json'), {
+    name: 'njt-monitor',
+    version: readJson(path.join(rootDir, 'package.json')).version,
+    builtAt: now.toISOString(),
+    mode: 'static',
+  });
+  fs.writeFileSync(path.join(outDir, '.nojekyll'), '');
+
+  scanOutput(outDir, getApiKey(env.NJT_SERVICE_KEY || ''));
+  return { outDir, copied };
+}
+
+function parseArgs(argv) {
+  const out = { raw: null, out: null };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--raw') out.raw = argv[++i];
+    else if (arg.startsWith('--raw=')) out.raw = arg.slice('--raw='.length);
+    else if (arg === '--out') out.out = argv[++i];
+    else if (arg.startsWith('--out=')) out.out = arg.slice('--out='.length);
+    else throw new Error(`알 수 없는 옵션입니다: ${arg}`);
+  }
+  return out;
+}
+
+function main(argv) {
+  loadEnvFile(path.join(ROOT, '.env'));
+  const args = parseArgs(argv);
+  const result = buildSite({
+    rawDir: path.resolve(args.raw || path.join(ROOT, '.cache', 'data')),
+    outDir: path.resolve(args.out || path.join(ROOT, '_site')),
+    now: new Date(),
+    env: process.env,
+  });
+  console.log(`정적 페이지를 만들었습니다: ${result.outDir}`);
+  console.log(`자료 파일: ${result.copied.length ? result.copied.join(', ') : '없음 (수집 전 상태로 표시됩니다)'}`);
+}
+
+module.exports = { buildSite, sanitize };
+
+if (require.main === module) {
+  try {
+    main(process.argv.slice(2));
+  } catch (err) {
+    console.error(err.message);
+    process.exitCode = 1;
+  }
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ko" data-mode="desktop">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>나라장터 모니터</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title-row">
+      <h1>나라장터 모니터</h1>
+      <span id="mode-label" class="mode-label"></span>
+    </div>
+    <p id="version-line" class="meta-line"></p>
+    <div class="actions">
+      <button type="button" id="refresh-btn" class="btn btn-primary" hidden>새로고침</button>
+      <button type="button" id="shutdown-btn" class="btn" hidden>종료</button>
+    </div>
+  </header>
+
+  <main class="content">
+    <p id="static-notice" class="notice" hidden>
+      이 화면은 마지막 빌드 시점의 자료를 보여줍니다. 최신 자료는 저장소의 수집 작업이 끝난 뒤 반영됩니다.
+    </p>
+    <p id="global-status" class="status-line" role="status" aria-live="polite"></p>
+
+    <nav id="tabs" class="tabs" role="tablist" aria-label="자료 종류">
+      <button type="button" role="tab" id="tab-prespecs" data-tab="prespecs" aria-selected="true" tabindex="0">사전규격</button>
+      <button type="button" role="tab" id="tab-bids" data-tab="bids" aria-selected="false" tabindex="-1">입찰공고</button>
+      <button type="button" role="tab" id="tab-orderplans" data-tab="orderplans" aria-selected="false" tabindex="-1">발주계획</button>
+      <button type="button" role="tab" id="tab-results" data-tab="results" aria-selected="false" tabindex="-1">개찰결과</button>
+      <button type="button" role="tab" id="tab-openbids" data-tab="openbids" aria-selected="false" tabindex="-1">제한 없는 2억 미만</button>
+    </nav>
+
+    <section id="panel" role="tabpanel" aria-labelledby="tab-prespecs">
+      <div id="tab-info" class="tab-info" aria-live="polite"></div>
+
+      <div class="toolbar" role="search">
+        <label class="field grow">
+          <span>검색</span>
+          <input id="search" type="search" autocomplete="off" placeholder="이름이나 기관명으로 찾기">
+        </label>
+        <label class="field">
+          <span>정렬</span>
+          <select id="sort">
+            <option value="budget-desc">예산 높은순</option>
+            <option value="budget-asc">예산 낮은순</option>
+            <option value="deadline-asc">마감일 빠른순</option>
+            <option value="posted-desc">등록일 최신순</option>
+          </select>
+        </label>
+        <label class="check">
+          <input id="recent24" type="checkbox">
+          <span>최근 24시간 자료만</span>
+        </label>
+      </div>
+
+      <div id="summary" class="summary" aria-label="요약"></div>
+      <div id="company" class="company" hidden></div>
+      <div id="list"></div>
+    </section>
+
+    <details class="keywords">
+      <summary>적용 키워드 보기</summary>
+      <div id="keyword-view"></div>
+    </details>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

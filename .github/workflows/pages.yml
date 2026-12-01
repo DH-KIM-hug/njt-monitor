@@ -1,0 +1,75 @@
+name: GitHub Pages
+
+on:
+  push:
+    branches:
+      - ccr-c1030c7a-mvtsrz
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 가져오기
+        uses: actions/checkout@v4
+
+      - name: Node.js 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 테스트 실행
+        run: node --test
+
+      - name: 나라장터 수집 (인증키 시크릿이 있을 때만)
+        env:
+          NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
+        run: |
+          if [ -z "$NJT_SERVICE_KEY" ]; then
+            echo "::notice::NJT_SERVICE_KEY 시크릿이 없어 수집을 건너뜁니다. 페이지는 빈 상태로 배포됩니다."
+            exit 0
+          fi
+          if node scripts/collect.js --data .cache/data; then
+            echo "수집 완료"
+          else
+            echo "::warning::일부 항목 수집에 실패했습니다. 성공한 항목만 배포됩니다."
+          fi
+
+      - name: 정적 페이지 만들기
+        run: node scripts/build-pages.js --raw .cache/data --out _site
+
+      - name: Pages 설정 확인
+        uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - name: 배포 산출물 올리기
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: GitHub Pages 배포
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+# 정기 수집(cron)은 README §2에서 시각이 확정되지 않았으므로 넣지 않았습니다.
+# 필요하면 아래 주석을 풀고 시각을 정하세요. 사용자 확인이 먼저 필요합니다.
+#
+#  schedule:
+#    - cron: '0 0 * * *'   # 예: 한국시간 09:00 (UTC 00:00)
