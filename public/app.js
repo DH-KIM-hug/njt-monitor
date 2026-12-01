@@ -541,6 +541,7 @@ async function loadAll() {
       setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다. 저장된 자료만 보여줍니다.');
     }
     if (!IS_STATIC && state.running) startPolling();
+    if (IS_STATIC) startStaticWatch();
   } catch {
     setGlobal(IS_STATIC
       ? '자료를 불러오지 못했습니다. 잠시 후 다시 열어 보세요.'
@@ -579,6 +580,34 @@ function resultMessage() {
   const failed = TABS.filter((tab) => state.status.tabs[tab] && state.status.tabs[tab].state === 'error');
   if (failed.length === 0) return '최신 자료를 반영했습니다.';
   return `일부 항목이 실패했습니다 (${failed.map((tab) => TAB_LABEL[tab]).join(', ')}). 실패한 항목은 이전 자료를 보여줍니다.`;
+}
+
+/* 정적 페이지: 열려 있는 동안 주기적으로 새 자료를 확인합니다. 예약 수집 후 페이지를 새로 고치지 않아도 반영됩니다. */
+const STATIC_REFRESH_MS = Number(document.documentElement.getAttribute('data-refresh-ms')) || 5 * 60 * 1000;
+let staticTimer = null;
+
+function startStaticWatch() {
+  if (staticTimer) return;
+  staticTimer = setInterval(checkStaticUpdate, STATIC_REFRESH_MS);
+}
+
+async function checkStaticUpdate() {
+  try {
+    const status = await getJson('data/status.json');
+    if (!status) return;
+    const key = statusKey(status);
+    if (key === state.statusKey) return;
+    state.statusKey = key;
+    state.status = status;
+    const meta = await getJson('version.json');
+    if (meta) state.meta = meta;
+    await loadDatasets();
+    renderHeader();
+    render();
+    setGlobal(`새 자료를 반영했습니다. (확인 시각 ${fmtDateTime(new Date().toISOString())})`);
+  } catch {
+    // 일시적인 네트워크 오류는 다음 주기에 다시 확인합니다.
+  }
 }
 
 function startPolling() {

@@ -43,6 +43,49 @@ function serve(dir) {
   });
 }
 
+test('정적 화면: 열려 있는 동안 새 자료가 나오면 새로고침 없이 반영한다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-refresh-'));
+  buildStaticCopy(dir);
+  // 확인 주기를 1초로 줄여서 테스트합니다 (운영 기본값은 5분)
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
+    .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+
+    // 예약 수집이 끝나 상태 파일이 바뀐 상황을 흉내 냅니다
+    const statusPath = path.join(dir, 'data', 'status.json');
+    const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    status.updatedAt = new Date(Date.now() + 1000).toISOString();
+    fs.writeFileSync(statusPath, JSON.stringify(status), 'utf8');
+
+    await page.waitForFunction(
+      () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '목록이 그대로 유지되어야 함');
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭, 보안 항목', async (t) => {
   let chromium;
   try {
