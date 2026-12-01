@@ -34,6 +34,7 @@ const state = {
   running: false,
   statusKey: '',
   pollTimer: null,
+  olderOpen: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -170,6 +171,45 @@ function sortItems(items, tab, sort) {
   });
 }
 
+/* ───────── 최근 일주일과 그 이전 자료 (입찰공고, 사전규격, 제한 없는 2억 미만) ───────── */
+
+const RECENT_MS = 7 * DAY_MS;
+const OLDER_TABS = new Set(['bids', 'openbids', 'prespecs']);
+
+function isRecentItem(tab, item) {
+  const t = timeOf(tab, item);
+  return t !== null && Date.now() - t <= RECENT_MS;
+}
+
+function isOpenItem(item) {
+  const d = deadlineTime(item);
+  return d !== null && d >= Date.now();
+}
+
+/** 공백과 대소문자를 무시한 비교용 문자열 */
+function normText(value) {
+  return String(value || '').replace(/\s+/g, '').toLowerCase();
+}
+
+/** 입찰공고로 이미 나온 사전규격을 찾기 위한 색인. 사전규격번호가 있으면 번호로, 없으면 규격명과 수요기관이 같은 것으로 짝짓습니다. */
+function bidLinkIndex() {
+  const specIds = new Set();
+  const nameOrgs = new Set();
+  const bids = state.data.bids && Array.isArray(state.data.bids.items) ? state.data.bids.items : [];
+  for (const bid of bids) {
+    if (bid.bfSpecRgstNo) specIds.add(String(bid.bfSpecRgstNo));
+    const org = normText(bid.dmndInstt);
+    if (org) nameOrgs.add(`${normText(bid.name)}|${org}`);
+  }
+  return { specIds, nameOrgs };
+}
+
+function isLinkedToBid(item, index) {
+  if (item.id && index.specIds.has(String(item.id))) return true;
+  const org = normText(item.demandInstt);
+  return Boolean(org) && index.nameOrgs.has(`${normText(item.name)}|${org}`);
+}
+
 function visibleItems(tab) {
   const dataset = state.data[tab];
   if (!dataset || !Array.isArray(dataset.items)) return [];
@@ -185,6 +225,15 @@ function visibleItems(tab) {
       if (t === null) return false;
       const age = now - t;
       return age >= -60 * 60 * 1000 && age <= DAY_MS;
+    });
+  }
+  if (OLDER_TABS.has(tab)) {
+    // 일주일이 지난 자료는 마감이 지나지 않은 것만 보입니다. 사전규격은 입찰공고로 이미 나온 것을 뺍니다.
+    const index = tab === 'prespecs' ? bidLinkIndex() : null;
+    items = items.filter((item) => {
+      if (isRecentItem(tab, item)) return true;
+      if (!isOpenItem(item)) return false;
+      return !(index && isLinkedToBid(item, index));
     });
   }
   return sortItems(items, tab, state.sort);
@@ -398,6 +447,19 @@ function renderSummary(visible) {
   $('summary').replaceChildren(...shown);
 }
 
+/** 표 한 덩어리와 '더 보기' 단추. 보여 줄 줄 수는 limitKey 마다 따로 셉니다. */
+function tableParts(tab, items, limitKey, action) {
+  const limit = state.limit[limitKey] || PAGE_SIZE;
+  const shown = items.slice(0, limit);
+  const parts = [el('div', { className: 'table-wrap' }, buildTable(tab, shown))];
+  if (items.length > shown.length) {
+    parts.push(el('p', { className: 'more' }, el('button', {
+      type: 'button', className: 'btn', 'data-action': action,
+    }, `더 보기 (${NUM.format(shown.length)} / ${NUM.format(items.length)}건)`)));
+  }
+  return parts;
+}
+
 function renderList(visible) {
   const tab = state.tab;
   const container = $('list');
@@ -409,13 +471,27 @@ function renderList(visible) {
     container.replaceChildren(el('p', { className: 'empty' }, '조건에 맞는 자료가 없습니다.'));
     return;
   }
-  const limit = state.limit[tab] || PAGE_SIZE;
-  const shown = visible.slice(0, limit);
-  const parts = [el('div', { className: 'table-wrap' }, buildTable(tab, shown))];
-  if (visible.length > shown.length) {
-    parts.push(el('p', { className: 'more' }, el('button', {
-      type: 'button', className: 'btn', 'data-action': 'more',
-    }, `더 보기 (${NUM.format(shown.length)} / ${NUM.format(visible.length)}건)`)));
+  // 검색어가 없으면 최근 일주일은 위 표에, 그 이전 자료는 아래 접힌 구역에 둡니다. 검색하면 모두 위 표에 나옵니다.
+  const split = OLDER_TABS.has(tab) && !state.query.trim();
+  const recent = split ? visible.filter((item) => isRecentItem(tab, item)) : visible;
+  const older = split ? visible.filter((item) => !isRecentItem(tab, item)) : [];
+  const parts = recent.length
+    ? tableParts(tab, recent, tab, 'more')
+    : [el('p', { className: 'empty' }, '최근 일주일 안에 올라온 자료는 없습니다. 아래에서 이전 자료를 볼 수 있습니다.')];
+  if (older.length) {
+    const note = tab === 'prespecs'
+      ? '입찰공고로 이미 나온 사전규격은 뺐습니다. 검색어를 넣으면 이 자료도 위 표에 바로 나옵니다.'
+      : '검색어를 넣으면 이 자료도 위 표에 바로 나옵니다.';
+    const details = el('details', { className: 'older-block' }, [
+      el('summary', {}, `일주일 전부터 한 달 전까지 (${NUM.format(older.length)}건, 마감 안 지난 자료)`),
+      el('p', { className: 'muted small' }, note),
+      ...tableParts(tab, older, `${tab}:older`, 'more-older'),
+    ]);
+    details.open = Boolean(state.olderOpen[tab]);
+    details.addEventListener('toggle', () => {
+      state.olderOpen[tab] = details.open;
+    });
+    parts.push(details);
   }
   container.replaceChildren(...parts);
 }
@@ -696,6 +772,9 @@ function onListClick(event) {
   const action = target.getAttribute('data-action');
   if (action === 'more') {
     state.limit[state.tab] = (state.limit[state.tab] || PAGE_SIZE) + PAGE_SIZE;
+  } else if (action === 'more-older') {
+    const key = `${state.tab}:older`;
+    state.limit[key] = (state.limit[key] || PAGE_SIZE) + PAGE_SIZE;
   } else if (action === 'toggle') {
     const id = target.getAttribute('data-id');
     if (state.expanded.has(id)) state.expanded.delete(id);

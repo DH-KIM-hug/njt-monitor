@@ -948,3 +948,43 @@ a {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+
+/* 일주일 전부터 한 달 전까지의 자료: 아래에 접어 두고, 열면 같은 표로 보입니다 */
+.older-block {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.older-block > summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.older-block[open] > summary {
+  border-bottom: 1px solid var(--line);
+}
+
+.older-block > .muted {
+  margin: 0;
+  padding: 10px 14px 0;
+}
+
+.older-block > .table-wrap {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.older-block > .more {
+  margin: 0;
+  padding: 12px 14px;
+}

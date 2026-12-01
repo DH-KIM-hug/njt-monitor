@@ -50,6 +50,7 @@ type Dataset<T> = {
 ```ts
 type BidItem = {
   id: string;                 // `${bidNtceNo}-${bidNtceOrd}`
+  bfSpecRgstNo?: string | null;   // 사전규격번호 (입찰공고 응답에 있을 때만). 사전규격과 짝짓기에 씀
   bidNtceNo: string;
   bidNtceOrd: string;         // 문자열 유지 (선행 0 보존)
   name: string;               // bidNtceNm

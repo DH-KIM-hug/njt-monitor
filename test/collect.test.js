@@ -128,18 +128,18 @@ test('전체 수집: 다섯 탭 저장, 필터 결과와 상태 기록', async (
     assert.equal(result.tabs.length, 5);
 
     const bids = readDataset(dir, 'bids');
-    assert.equal(bids.filteredCount, 7);
+    assert.equal(bids.filteredCount, 30, '일반 조건 통과: 날짜 30개');
     assert.ok(bids.items.every((i) => i.id.startsWith('G') && i.budget === 200000000));
-    assert.equal(bids.startDate, '20261125');
+    assert.equal(bids.startDate, '20261102');
     assert.equal(bids.endDate, '20261201');
     assert.equal(bids.keywordCount, 2);
     assert.equal(bids.minBudget, 150000000);
-    assert.equal(bids.totalScanned, 14, '일 2건 × 7일');
+    assert.equal(bids.totalScanned, 60, '일 2건 × 30일');
     assert.equal(bids.schemaVersion, 1);
     assert.ok(!Number.isNaN(Date.parse(bids.fetchedAt)));
 
     const open = readDataset(dir, 'openbids');
-    assert.equal(open.filteredCount, 7);
+    assert.equal(open.filteredCount, 30);
     assert.ok(open.items.every((i) => i.id.startsWith('O') && i.budget === 100000000));
     assert.equal(open.keywordCount, 0);
     assert.equal(open.maxBudget, 200000000);
@@ -166,7 +166,7 @@ test('전체 수집: 다섯 탭 저장, 필터 결과와 상태 기록', async (
       assert.equal(status.tabs[tab].error, null, tab);
       assert.ok(status.tabs[tab].lastSuccessAt, tab);
     }
-    assert.equal(status.tabs.bids.startDate, '20261125');
+    assert.equal(status.tabs.bids.startDate, '20261102');
 
     assert.ok(logs.length > 0);
     assert.ok(logs.every((line) => !line.includes(KEY) && !line.includes(ENCODED)), '로그에 인증키가 없어야 함');
@@ -194,7 +194,7 @@ test('요청 파라미터: 인증키는 디코딩 값으로 전달, 발주계획
     assert.ok(results.every((c) => c.params.bsnsDivCd === '5' && c.params.opengBgnDt.slice(0, 8) === c.params.opengEndDt.slice(0, 8)));
 
     const bids = api.calls.filter((c) => c.endpoint === ENDPOINTS.bidNotice);
-    assert.equal(bids.length, 7, '입찰공고는 하루씩 7번');
+    assert.equal(bids.length, 30, '입찰공고는 하루씩 30번');
     assert.ok(bids.every((c) => c.params.bidNtceBgnDt.endsWith('0000') && c.params.bidNtceEndDt.endsWith('2359')));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -247,7 +247,7 @@ test('일시 오류(503)는 재시도해서 성공하면 정상 저장', async (
     });
     const result = await run(dir, api.fetchImpl).promise;
     assert.equal(result.ok, true);
-    assert.equal(readDataset(dir, 'bids').filteredCount, 7);
+    assert.equal(readDataset(dir, 'bids').filteredCount, 30, '30일 × 일반 조건 1건');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -312,6 +312,26 @@ test('기본 키워드 설정으로도 실행 가능 (설정 파일 검증 포�
     });
     assert.equal(result.ok, true);
     assert.equal(readDataset(dir, 'bids').keywordCount, 611);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('사전규격: 30일을 7일 구간으로 나눠 요청하고, 구간이 겹치는 자료는 한 번만 남긴다', async () => {
+  const dir = tempDir();
+  try {
+    const api = makeApi();
+    await run(dir, api.fetchImpl).promise;
+    const pre = api.calls.filter((c) => c.endpoint === ENDPOINTS.preSpec);
+    assert.equal(pre.length, 5, '30일은 7일씩 5구간');
+    const toMs = (ymd) => Date.UTC(Number(ymd.slice(0, 4)), Number(ymd.slice(4, 6)) - 1, Number(ymd.slice(6, 8)));
+    for (const c of pre) {
+      const days = (toMs(c.params.inqryEndDt.slice(0, 8)) - toMs(c.params.inqryBgnDt.slice(0, 8))) / (24 * 60 * 60 * 1000) + 1;
+      assert.ok(days <= 7, `구간은 7일을 넘지 않아야 함: ${days}`);
+    }
+    assert.equal(pre[0].params.inqryBgnDt.slice(0, 8), '20261102');
+    assert.equal(pre[pre.length - 1].params.inqryEndDt.slice(0, 8), '20261201');
+    assert.deepEqual(readDataset(dir, 'prespecs').items.map((i) => i.id), ['S1'], '구간이 겹쳐도 같은 사전규격은 한 번만');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

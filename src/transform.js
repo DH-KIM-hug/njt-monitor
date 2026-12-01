@@ -99,6 +99,7 @@ function toBidItem(raw) {
     id: `${no}-${ord}`,
     bidNtceNo: no,
     bidNtceOrd: ord,
+    bfSpecRgstNo: orNull(raw.bfSpecRgstNo),
     name: str(raw.bidNtceNm),
     ntceInstt: orNull(raw.ntceInsttNm),
     dmndInstt: orNull(raw.dmndInsttNm),

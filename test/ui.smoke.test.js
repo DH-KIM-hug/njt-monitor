@@ -271,3 +271,86 @@ test('표 열: 기관 열은 하나만 보여준다 (사전규격, 입찰공고,
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('입찰공고와 사전규격: 일주일 전부터 한 달 전까지 자료는 아래에 접고, 검색하면 바로 나온다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-older-'));
+  buildStaticCopy(dir);
+  const now = Date.now();
+  const ago = (days) => new Date(now - days * DAY_MS).toISOString();
+  const ahead = (days) => new Date(now + days * DAY_MS).toISOString();
+
+  const bidsPath = path.join(dir, 'data', 'bids.json');
+  const bids = JSON.parse(fs.readFileSync(bidsPath, 'utf8'));
+  const bidSample = bids.items[0];
+  bids.items.push(
+    { ...bidSample, id: 'OLD-OPEN-1', name: '옛날 공고 열림 용역', dmndInstt: '기관 가', postedAt: ago(10), deadlineAt: ahead(5) },
+    { ...bidSample, id: 'OLD-CLOSED-1', name: '옛날 공고 닫힘 용역', dmndInstt: '기관 가', postedAt: ago(12), deadlineAt: ago(2) },
+  );
+  bids.items.push({ ...bidSample, id: 'NO-LINK-BID', name: '번호로 묶이는 입찰', dmndInstt: '기관 다', bfSpecRgstNo: 'SPEC-BY-NO', postedAt: ago(3), deadlineAt: ahead(6) });
+  fs.writeFileSync(bidsPath, JSON.stringify(bids), 'utf8');
+
+  const specsPath = path.join(dir, 'data', 'prespecs.json');
+  const specs = JSON.parse(fs.readFileSync(specsPath, 'utf8'));
+  const specSample = specs.items[0];
+  specs.items.push(
+    { ...specSample, id: 'SPEC-LINKED', name: '옛날 공고 열림 용역', demandInstt: '기관 가', postedAt: ago(9), deadlineAt: ahead(3) },
+    { ...specSample, id: 'SPEC-FREE', name: '새로 나온 사전규격 용역', demandInstt: '기관 나', postedAt: ago(8), deadlineAt: ahead(4) },
+    { ...specSample, id: 'SPEC-CLOSED', name: '옛날 사전규격 닫힘 용역', demandInstt: '기관 나', postedAt: ago(11), deadlineAt: ago(1) },
+  );
+  specs.items.push({ ...specSample, id: 'SPEC-BY-NO', name: '다른 이름의 사전규격', demandInstt: '기관 라', postedAt: ago(9), deadlineAt: ahead(2) });
+  fs.writeFileSync(specsPath, JSON.stringify(specs), 'utf8');
+
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+
+    // 입찰공고: 열린 옛날 공고는 아래 접힌 구역에, 닫힌 옛날 공고는 어디에도 없습니다.
+    await page.click('#tab-bids');
+    await page.waitForSelector('#list tbody tr.item-row');
+    assert.equal(await page.locator('#list details.older-block').count(), 1);
+    const bidOlder = await page.textContent('#list details.older-block');
+    assert.ok(bidOlder.includes('옛날 공고 열림 용역'), '열린 옛날 공고가 아래에 있어야 함');
+    assert.ok(!bidOlder.includes('옛날 공고 닫힘 용역'), '마감된 옛날 공고는 보이면 안 됨');
+
+    // 검색하면 아래 구역은 사라지고, 열린 옛날 공고가 위 표에 바로 나옵니다.
+    await page.fill('#search', '옛날 공고 열림');
+    await page.waitForFunction(() => !document.querySelector('#list details.older-block'), null, { timeout: 5000 });
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 1);
+    await page.fill('#search', '옛날 공고 닫힘');
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 0, '마감된 자료는 검색해도 안 나옴');
+    await page.fill('#search', '');
+
+    // 사전규격: 입찰공고로 이미 나온 것은 빼고, 열린 것만 아래에 있습니다.
+    await page.click('#tab-prespecs');
+    await page.waitForSelector('#list tbody tr.item-row');
+    const specOlder = await page.textContent('#list details.older-block');
+    assert.ok(specOlder.includes('새로 나온 사전규격 용역'), '입찰공고로 안 나온 사전규격은 아래에 있어야 함');
+    assert.ok(!specOlder.includes('옛날 공고 열림 용역'), '입찰공고로 나온 사전규격은 빼야 함');
+    assert.ok(!specOlder.includes('옛날 사전규격 닫힘 용역'), '마감된 사전규격은 보이면 안 됨');
+    assert.ok(!specOlder.includes('다른 이름의 사전규격'), '입찰공고 응답의 사전규격번호로 연결된 사전규격도 빼야 함');
+    await page.fill('#search', '옛날 공고 열림');
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 0, '입찰공고로 나온 사전규격은 검색에도 안 나옴');
+    await page.fill('#search', '새로 나온');
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 1, '입찰공고로 안 나온 사전규격은 검색에 바로 나옴');
+    assert.deepEqual(errors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -168,3 +168,8 @@ test('개찰결과 필터: 예산은 bssAmt → presmptPrce → rsrvtnPrce 순�
   assert.equal(t.passResultGroup(groupOf({ rsrvtnPrce: '160000000' }), KW), true);
   assert.equal(t.passResultGroup(groupOf({ bssAmt: '160000000', bidNtceNm: '단순 용역' }), KW), false);
 });
+
+test('입찰공고 항목은 사전규격번호를 보존한다 (없으면 null)', () => {
+  assert.equal(t.toBidItem(bidRaw({ bfSpecRgstNo: 'B1' })).bfSpecRgstNo, 'B1');
+  assert.equal(t.toBidItem(bidRaw()).bfSpecRgstNo, null);
+});

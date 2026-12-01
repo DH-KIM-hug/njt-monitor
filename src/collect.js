@@ -20,7 +20,9 @@ const TAB_LABEL = Object.freeze({
   results: '개찰결과',
 });
 
-const RECENT_DAYS = 7;
+const RECENT_DAYS = 7; // 개찰결과 등 기존 수집 기간
+const BID_WINDOW_DAYS = 30; // 입찰공고와 사전규격: 오늘을 포함한 최근 30일 (화면은 일주일 전부터 한 달 전까지를 아래에 둡니다)
+const PRESPEC_CHUNK_DAYS = 7; // 사전규격은 7일 구간을 넘지 않게 나눠 요청합니다 (검증된 구간)
 const activeDirs = new Set(); // 같은 데이터 폴더에서 동시에 두 번 수집하지 않도록 막습니다.
 
 function makeDataset({ startDate, endDate, totalScanned, items, keywordCount, extra = {} }) {
@@ -39,7 +41,7 @@ function makeDataset({ startDate, endDate, totalScanned, items, keywordCount, ex
 
 /** 입찰공고 원시 자료(일별 조회)를 가져옵니다. 일반 탭과 2억 미만 탭이 함께 씁니다. */
 async function fetchBidsRaw(ctx) {
-  const days = kst.recentDays(RECENT_DAYS, ctx.now);
+  const days = kst.recentDays(BID_WINDOW_DAYS, ctx.now);
   const rows = [];
   for (const day of days) {
     const { bgn, end } = kst.timeBounds(day, day);
@@ -84,21 +86,27 @@ function buildOpenBids(raw) {
 }
 
 async function fetchPreSpecs(ctx) {
-  const days = kst.recentDays(RECENT_DAYS, ctx.now);
-  const start = days[0];
-  const end = days[days.length - 1];
-  const { bgn, end: endBound } = kst.timeBounds(start, end);
-  const page = await fetchAllPages({
-    endpoint: ENDPOINTS.preSpec,
-    params: { inqryDiv: '1', inqryBgnDt: bgn, inqryEndDt: endBound },
-    key: ctx.serviceKey,
-    fetchImpl: ctx.fetchImpl,
-    keyOf: t.preSpecKey,
-    tab: 'prespecs',
-    range: `${start}~${end}`,
-    retryDelaysMs: ctx.retryDelaysMs,
-  });
-  return { rows: page.items, startDate: start, endDate: end };
+  const days = kst.recentDays(BID_WINDOW_DAYS, ctx.now);
+  const rows = [];
+  for (let i = 0; i < days.length; i += PRESPEC_CHUNK_DAYS) {
+    const part = days.slice(i, i + PRESPEC_CHUNK_DAYS);
+    const first = part[0];
+    const last = part[part.length - 1];
+    const { bgn, end } = kst.timeBounds(first, last);
+    const page = await fetchAllPages({
+      endpoint: ENDPOINTS.preSpec,
+      params: { inqryDiv: '1', inqryBgnDt: bgn, inqryEndDt: end },
+      key: ctx.serviceKey,
+      fetchImpl: ctx.fetchImpl,
+      keyOf: t.preSpecKey,
+      tab: 'prespecs',
+      range: `${first}~${last}`,
+      retryDelaysMs: ctx.retryDelaysMs,
+    });
+    rows.push(...page.items);
+    ctx.onLog(`[${TAB_LABEL.prespecs}] ${first}~${last} 조회 완료: ${page.totalCount}건`);
+  }
+  return { rows: dedupe(rows, t.preSpecKey), startDate: days[0], endDate: days[days.length - 1] };
 }
 
 function buildPreSpecs(raw, ctx) {
@@ -347,4 +355,4 @@ async function collectAll({
   }
 }
 
-module.exports = { collectAll, TAB_LABEL, RECENT_DAYS };
+module.exports = { collectAll, TAB_LABEL, RECENT_DAYS, BID_WINDOW_DAYS };
