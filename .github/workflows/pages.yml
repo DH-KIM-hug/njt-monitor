@@ -45,6 +45,12 @@ jobs:
         env:
           NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
         run: |
+          mkdir -p .cache/data
+          # 개발 브랜치 푸시는 수집하지 않습니다 (API 호출 한도를 씁니다). 기본 브랜치 푸시, 예약, 수동 실행만 수집합니다.
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::notice::개발 브랜치 푸시는 수집하지 않습니다. 자료는 이전 배포에서 가져옵니다."
+            exit 0
+          fi
           if [ -z "$NJT_SERVICE_KEY" ]; then
             echo "::notice::NJT_SERVICE_KEY 시크릿이 없어 수집을 건너뜁니다. 이전 배포의 자료를 그대로 씁니다."
             exit 0
