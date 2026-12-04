@@ -17,7 +17,7 @@ function tempFile(text) {
   return { file, dir };
 }
 
-test('기본 키워드 파일: 포함 611개, 제외 5개 (README §12)', () => {
+test('기본 키워드 파일: 포함 611개, 제외 5개 (docs/SPEC.md §12)', () => {
   const kw = loadKeywords(path.join(ROOT, 'config', 'public-keywords.json'));
   assert.equal(kw.keywords.length, 611);
   assert.equal(kw.excludeKeywords.length, 5);

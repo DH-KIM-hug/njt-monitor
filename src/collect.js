@@ -1,6 +1,6 @@
 'use strict';
 
-// 다섯 탭 수집 오케스트레이션 (README §4, §7~§11, §13).
+// 다섯 탭 수집 오케스트레이션 (docs/SPEC.md §4, §7~§11, §13).
 // 항목은 하나씩 순차 실행하고, 실패한 탭은 이전 데이터 파일을 그대로 둡니다.
 
 const path = require('path');
@@ -123,7 +123,7 @@ function buildPreSpecs(raw, ctx) {
 
 /**
  * 발주계획: 게시일 범위(오늘-30일 ~ 오늘+90일)를 달력 월로 나눠 요청합니다.
- * 발주 예정월 조건(orderBgnYm, orderEndYm)은 모든 요청에서 같아야 합니다 (README §10.1).
+ * 발주 예정월 조건(orderBgnYm, orderEndYm)은 모든 요청에서 같아야 합니다 (docs/SPEC.md §10.1).
  */
 async function fetchOrderPlans(ctx) {
   const window = kst.orderPlanWindow(ctx.now);
@@ -160,7 +160,7 @@ function buildOrderPlans(raw, ctx) {
   });
 }
 
-/** 개찰결과: 하루 단위로만 요청합니다 (README §11). */
+/** 개찰결과: 하루 단위로만 요청합니다 (docs/SPEC.md §11). */
 async function fetchResults(ctx) {
   const days = kst.recentDays(RECENT_DAYS, ctx.now);
   const rows = [];

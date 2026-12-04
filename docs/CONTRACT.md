@@ -15,7 +15,7 @@
 | `keywords.json` | 공용 키워드 (읽기 전용) `{ keywords: string[], excludeKeywords: string[] }` | 설정 파일 복사 |
 | `version.json` | 버전과 빌드 시각 (`VersionInfo`) | 빌드 |
 
-파일명은 `README.md` §13의 이름과 같습니다. 로컬 실행에서는 서버가 `/api/...`로 제공하고, 정적 빌드에서는 같은 이름이 `data/` 아래에 놓입니다.
+파일명은 `docs/SPEC.md` §13의 이름과 같습니다. 로컬 실행에서는 서버가 `/api/...`로 제공하고, 정적 빌드에서는 같은 이름이 `data/` 아래에 놓입니다.
 
 ## 공통 규칙
 

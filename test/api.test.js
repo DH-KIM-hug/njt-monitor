@@ -215,7 +215,7 @@ test('fetchAllPages: 1페이지가 총건수 양수인데 items 없으면 실패
   );
 });
 
-test('fetchAllPages: 총건수 안쪽의 후속 페이지가 비어 있으면 실패 (README §6.1)', async () => {
+test('fetchAllPages: 총건수 안쪽의 후속 페이지가 비어 있으면 실패 (docs/SPEC.md §6.1)', async () => {
   const fetchImpl = fakeFetch((url) => {
     const p = Number(new URL(url).searchParams.get('pageNo'));
     return json(ok(p === 2 ? [] : [{ id: `p${p}` }], 1500));

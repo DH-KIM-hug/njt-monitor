@@ -21,7 +21,7 @@ function cleanList(list, field) {
 
 /**
  * 키워드 설정을 읽고 검증합니다. 파일이 없거나 손상되면 빈 목록으로 바꾸지 않고 오류를 던집니다
- * (README §12: 빈 목록이면 모든 공고가 통과하므로).
+ * (docs/SPEC.md §12: 빈 목록이면 모든 공고가 통과하므로).
  * @returns {{ keywords: string[], excludeKeywords: string[] }}
  */
 function loadKeywords(file) {

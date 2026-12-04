@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// 수집 실행 명령. 다섯 탭을 모두 수집합니다 (README §15: npm run fetch는 입찰공고만 실행하던 옛 명령).
+// 수집 실행 명령. 다섯 탭을 모두 수집합니다 (docs/SPEC.md §15: npm run fetch는 입찰공고만 실행하던 옛 명령).
 //   node scripts/collect.js                    → data/ 폴더에 저장
 //   node scripts/collect.js --data 폴더         → 지정한 폴더에 저장
 //   node scripts/collect.js --only bids,results → 일부 탭만 수집

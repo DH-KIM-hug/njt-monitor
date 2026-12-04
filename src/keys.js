@@ -4,7 +4,7 @@ const fs = require('fs');
 
 /**
  * 인증키 정규화. 이미 URL 인코딩된 값(%를 포함)은 디코딩해서,
- * HTTP 클라이언트가 한 번만 인코딩하도록 디코딩된 형태로 돌려줍니다 (README §3.2).
+ * HTTP 클라이언트가 한 번만 인코딩하도록 디코딩된 형태로 돌려줍니다 (docs/SPEC.md §3.2).
  * 잘못된 인코딩이면 null.
  */
 function getApiKey(raw) {

@@ -145,7 +145,7 @@ async function createServer(options = {}) {
   const collect = options.collect || collectAll;
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const serviceKey = getApiKey(options.serviceKey !== undefined ? options.serviceKey : (process.env.NJT_SERVICE_KEY || ''));
-  // 키워드 설정이 잘못되면 시작하지 않습니다 (README §12: 빈 목록으로 바꾸지 않음).
+  // 키워드 설정이 잘못되면 시작하지 않습니다 (docs/SPEC.md §12: 빈 목록으로 바꾸지 않음).
   const keywords = loadKeywords(keywordsFile);
   const startedAt = new Date().toISOString();
   const state = { running: false, server: null, closed: false };

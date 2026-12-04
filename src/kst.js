@@ -67,7 +67,7 @@ function splitByMonth(startYmd, endYmd) {
   return chunks;
 }
 
-/** 발주계획 게시일 기본 범위: 오늘 - 30일 ~ 오늘 + 90일 (README §10.1). */
+/** 발주계획 게시일 기본 범위: 오늘 - 30일 ~ 오늘 + 90일 (docs/SPEC.md §10.1). */
 function orderPlanWindow(now = new Date()) {
   const today = kstParts(now);
   return { start: toYmd(addDays(today, -30)), end: toYmd(addDays(today, 90)) };

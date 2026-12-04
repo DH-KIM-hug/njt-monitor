@@ -1,6 +1,6 @@
 'use strict';
 
-// 공공데이터포털 '개방표준' API 호출·응답 해석·페이지 수집 (README §6).
+// 공공데이터포털 '개방표준' API 호출·응답 해석·페이지 수집 (docs/SPEC.md §6).
 // 이 파일은 인증키 값을 어떤 오류 메시지에도 넣지 않습니다. URL도 넣지 않습니다.
 
 const ENDPOINTS = Object.freeze({
@@ -12,8 +12,8 @@ const ENDPOINTS = Object.freeze({
 
 const PAGE_SIZE = 999;
 const MAX_PAGES = 200; // 이 이상이면 비정상 응답으로 보고 중단
-const MAX_CONCURRENCY = 5; // 후속 페이지 동시 요청 상한 (README §6)
-const TIMEOUT_MS = 30000; // README §6: 요청 제한시간 30초
+const MAX_CONCURRENCY = 5; // 후속 페이지 동시 요청 상한 (docs/SPEC.md §6)
+const TIMEOUT_MS = 30000; // docs/SPEC.md §6: 요청 제한시간 30초
 const DEFAULT_RETRY_DELAYS_MS = Object.freeze([1000, 3000]); // 일시 오류에만 적용
 
 const CATEGORY_TEXT = Object.freeze({
@@ -142,7 +142,7 @@ function parseBody(text, httpStatus) {
   const roots = Object.keys(json);
   if (roots.length !== 1) throw new CollectError(`${CATEGORY_TEXT.response} (최상위 키 구조)`);
   if (roots[0] !== 'response') {
-    // 예: nkoneps.com.response.ResponseError. 정상 0건으로 처리하지 않습니다 (README §6.1).
+    // 예: nkoneps.com.response.ResponseError. 정상 0건으로 처리하지 않습니다 (docs/SPEC.md §6.1).
     const inner = json[roots[0]] || {};
     const code = inner?.header?.resultCode ?? inner?.returnReasonCode ?? null;
     if (code !== null && String(code) !== '00') throw apiCodeError(String(code));
@@ -265,7 +265,7 @@ async function fetchAllPages({
   const pageNos = Array.from({ length: pages - 1 }, (_, i) => i + 2);
   const rest = await mapLimit(pageNos, MAX_CONCURRENCY, async (pageNo) => {
     const page = await requestPage({ ...common, pageNo });
-    // 총건수 안쪽의 페이지가 비어 있으면 실패입니다 (README §6.1). 총건수 밖이면 정상 끝입니다.
+    // 총건수 안쪽의 페이지가 비어 있으면 실패입니다 (docs/SPEC.md §6.1). 총건수 밖이면 정상 끝입니다.
     if (page.emptyWithTotal && (pageNo - 1) * PAGE_SIZE < page.totalCount) {
       throw new CollectError(`${CATEGORY_TEXT.response} (${pageNo}페이지 items 없음, 총건수 ${page.totalCount})`, {
         tab, range,

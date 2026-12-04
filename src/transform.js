@@ -1,6 +1,6 @@
 'use strict';
 
-// 필터 규칙(README §7.2, §8, §9, §10.2, §11.2)과 화면용 항목 모양(docs/CONTRACT.md) 변환.
+// 필터 규칙(docs/SPEC.md §7.2, §8, §9, §10.2, §11.2)과 화면용 항목 모양(docs/CONTRACT.md) 변환.
 // 모든 함수는 순수 함수이며 네트워크·파일을 다루지 않습니다.
 
 const { kstToIso } = require('./kst');
@@ -58,7 +58,7 @@ const joinDateTime = (date, time) => [str(date), str(time)].filter(Boolean).join
 
 /* ───────── 입찰공고 ───────── */
 
-/** 일반 입찰공고 탭 조건 (README §7.2). */
+/** 일반 입찰공고 탭 조건 (docs/SPEC.md §7.2). */
 function bidBudget(raw) {
   return positiveNumber(raw.asignBdgtAmt) ?? positiveNumber(raw.presmptPrce);
 }
@@ -80,7 +80,7 @@ function passGeneralBid(raw, kw) {
   return matchKeywords(raw.bidNtceNm, kw.keywords, kw.excludeKeywords);
 }
 
-/** 제한 없는 2억 미만 탭 (README §8). 키워드와 1.5억 하한은 적용하지 않습니다. */
+/** 제한 없는 2억 미만 탭 (docs/SPEC.md §8). 키워드와 1.5억 하한은 적용하지 않습니다. */
 function passOpenBid(raw) {
   if (str(raw.bsnsDivNm) !== '용역') return false;
   if (str(raw.cntrctCnclsMthdNm) !== '일반경쟁') return false;
@@ -156,7 +156,7 @@ function preSpecKey(raw) {
 
 /* ───────── 발주계획 ───────── */
 
-/** 사업명 대체 순서: bizNm → prdctClsfcNoNm → dtilPrdctClsfcNoNm (README §10.2). */
+/** 사업명 대체 순서: bizNm → prdctClsfcNoNm → dtilPrdctClsfcNoNm (docs/SPEC.md §10.2). */
 function orderPlanName(raw) {
   return str(raw.bizNm) || str(raw.prdctClsfcNoNm) || str(raw.dtilPrdctClsfcNoNm);
 }
@@ -229,7 +229,7 @@ function firstStr(rows, field) {
   return '';
 }
 
-/** 예산: bssAmt → presmptPrce → rsrvtnPrce 순서로 처음 유효한 값 (README §11.2). */
+/** 예산: bssAmt → presmptPrce → rsrvtnPrce 순서로 처음 유효한 값 (docs/SPEC.md §11.2). */
 function groupBudget(rows) {
   for (const field of ['bssAmt', 'presmptPrce', 'rsrvtnPrce']) {
     for (const row of rows) {

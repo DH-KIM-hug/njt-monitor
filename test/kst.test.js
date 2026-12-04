@@ -14,7 +14,7 @@ test('recentDays: 한국시간 자정 직후에는 날짜가 넘어간다', () =
   assert.deepEqual(days, ['20261201']);
 });
 
-test('splitByMonth: README §10.1 표와 같은 월 경계 분할', () => {
+test('splitByMonth: docs/SPEC.md §10.1 표와 같은 월 경계 분할', () => {
   assert.deepEqual(kst.splitByMonth('20261101', '20270301'), [
     { start: '20261101', end: '20261130' },
     { start: '20261201', end: '20261231' },
