@@ -14,6 +14,22 @@ const FIXTURES = path.join(__dirname, 'fixtures', 'data');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 
+// 픽스처의 날짜(ISO 시각, YYYYMMDD)를 같은 간격으로 옮깁니다. 날짜가 고정되어 있으면 며칠 뒤 '최근 일주일'과 '접힌 구역' 경계를 넘어 화면 테스트가 깨집니다.
+const ISO_Z = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const YYYYMMDD = /^\d{8}$/;
+function shiftFixtureDates(value, deltaMs, deltaDays) {
+  if (Array.isArray(value)) return value.map((v) => shiftFixtureDates(v, deltaMs, deltaDays));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shiftFixtureDates(v, deltaMs, deltaDays)]));
+  }
+  if (typeof value === 'string' && ISO_Z.test(value)) return new Date(Date.parse(value) + deltaMs).toISOString();
+  if (typeof value === 'string' && YYYYMMDD.test(value)) {
+    const d = new Date(Date.UTC(Number(value.slice(0, 4)), Number(value.slice(4, 6)) - 1, Number(value.slice(6, 8))) + deltaDays * DAY_MS);
+    return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}${String(d.getUTCDate()).padStart(2, '0')}`;
+  }
+  return value;
+}
+
 function buildStaticCopy(dir) {
   fs.cpSync(path.join(ROOT, 'public'), dir, { recursive: true });
   const indexPath = path.join(dir, 'index.html');
@@ -24,6 +40,18 @@ function buildStaticCopy(dir) {
     fs.copyFileSync(path.join(FIXTURES, file), path.join(dir, 'data', file));
   }
   fs.copyFileSync(path.join(FIXTURES, 'version.json'), path.join(dir, 'version.json'));
+  // 입찰공고 자료의 수집 시각을 한 시간 전으로 옮기고, 같은 간격으로 나머지 날짜도 옮깁니다 (원본 픽스처는 바꾸지 않습니다).
+  const anchor = Date.parse(JSON.parse(fs.readFileSync(path.join(FIXTURES, 'bids.json'), 'utf8')).fetchedAt);
+  const deltaMs = Date.now() - 3600000 - anchor;
+  const deltaDays = Math.round(deltaMs / DAY_MS);
+  const shiftFile = (file) => {
+    const p = file;
+    fs.writeFileSync(p, JSON.stringify(shiftFixtureDates(JSON.parse(fs.readFileSync(p, 'utf8')), deltaMs, deltaDays)), 'utf8');
+  };
+  for (const file of fs.readdirSync(path.join(dir, 'data'))) {
+    if (file.endsWith('.json')) shiftFile(path.join(dir, 'data', file));
+  }
+  shiftFile(path.join(dir, 'version.json'));
 }
 
 function serve(dir) {
@@ -186,7 +214,7 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
     // 입찰공고: 24시간 필터의 기대 건수는 자료의 날짜로 계산
     await page.click('#tab-bids');
     await page.waitForSelector('#list tbody tr.item-row');
-    const bids = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'bids.json'), 'utf8')).items;
+    const bids = JSON.parse(fs.readFileSync(path.join(dir, 'data', 'bids.json'), 'utf8')).items;
     const now = Date.now();
     const expected24h = bids.filter((item) => {
       const age = now - Date.parse(item.postedAt);
