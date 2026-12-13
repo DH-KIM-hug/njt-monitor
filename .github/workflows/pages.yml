@@ -64,9 +64,38 @@ jobs:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: node scripts/restore-previous.js --data .cache/data
 
+      - name: 갱신 요청 중계 확인 (Cloudflare 시크릿이 있을 때만)
+        id: relay
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: njt-refresh
+        run: |
+          # 중계(.github/workflows/refresh-worker.yml 로 올림)가 응답하고 GitHub 토큰이 들어 있을 때만 "갱신 요청" 버튼을 켭니다.
+          # 확인에 실패해도 배포는 계속하고, 버튼만 뺍니다.
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare 시크릿이 없어 갱신 요청 버튼 없이 만듭니다."
+            exit 0
+          fi
+          sub=$(curl -sS --max-time 20 -H "Authorization: Bearer $CF_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/subdomain" \
+            | jq -r 'if .success == true then (.result.subdomain // "") else "" end' 2>/dev/null) || sub=""
+          if ! printf '%s' "$sub" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
+            echo "::warning::Cloudflare workers.dev 주소를 찾지 못해 갱신 요청 버튼 없이 만듭니다."
+            exit 0
+          fi
+          url="https://$WORKER_NAME.$sub.workers.dev"
+          if curl -sS --max-time 20 "$url/health" 2>/dev/null | jq -e '.ok == true and .configured == true' >/dev/null 2>&1; then
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "갱신 요청 버튼을 켭니다: $url"
+          else
+            echo "::warning::갱신 요청 중계($url)가 응답하지 않거나 GitHub 토큰이 없어 버튼 없이 만듭니다."
+          fi
+
       - name: 정적 페이지 만들기
         env:
           NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
+          NJT_REFRESH_URL: ${{ steps.relay.outputs.url }}
         run: node scripts/build-pages.js --raw .cache/data --out _site
 
       - name: 배포 산출물 올리기

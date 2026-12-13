@@ -1,0 +1,149 @@
+name: 갱신 요청 중계 배포
+
+# 사이트의 "갱신 요청" 버튼이 쓰는 중계(worker/refresh.mjs)를 Cloudflare Workers에 올립니다.
+# 저장소 시크릿 세 개(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NJT_DISPATCH_TOKEN)가 있어야 올리고, 없으면 건너뜁니다.
+# 설정 방법: docs/REFRESH-BUTTON.md
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'worker/**'
+      - '.github/workflows/refresh-worker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-worker
+  cancel-in-progress: false
+
+env:
+  WORKER_NAME: njt-refresh
+  COMPATIBILITY_DATE: '2025-06-01'
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 저장소 가져오기
+        uses: actions/checkout@v4
+
+      - name: Node.js 설정
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 중계 테스트
+        run: node --test test/worker.test.js
+
+      - name: 시크릿 확인
+        id: secrets
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_DISPATCH_TOKEN: ${{ secrets.NJT_DISPATCH_TOKEN }}
+        run: |
+          missing=""
+          [ -n "$CF_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
+          [ -n "$CF_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          [ -n "$GH_DISPATCH_TOKEN" ] || missing="$missing NJT_DISPATCH_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::notice::저장소 시크릿이 없어 중계 배포를 건너뜁니다:$missing (설정 방법은 docs/REFRESH-BUTTON.md)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: GitHub 토큰 권한 확인 (실행은 만들지 않음)
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          GH_DISPATCH_TOKEN: ${{ secrets.NJT_DISPATCH_TOKEN }}
+        run: |
+          # 없는 브랜치로 실행을 요청해 권한만 확인합니다. 권한이 있으면 422(브랜치 없음)가 오고 실행은 생기지 않습니다.
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+            -H "Authorization: Bearer $GH_DISPATCH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/workflows/pages.yml/dispatches" \
+            -d '{"ref":"refs/heads/njt-permission-check-does-not-exist"}') || code="연결 실패"
+          case "$code" in
+            422) echo "NJT_DISPATCH_TOKEN: 이 저장소의 워크플로 실행을 요청할 수 있습니다." ;;
+            401) echo "::error::NJT_DISPATCH_TOKEN 이 올바르지 않거나 만료되었습니다. 새 토큰을 만들어 시크릿을 바꾸세요."; exit 1 ;;
+            403|404) echo "::error::NJT_DISPATCH_TOKEN 에 이 저장소의 Actions 쓰기 권한이 없습니다 (HTTP $code). 토큰의 저장소와 권한을 확인하세요."; exit 1 ;;
+            *) echo "::warning::토큰 권한을 확인하지 못했습니다 (HTTP $code). 배포는 계속합니다." ;;
+          esac
+
+      - name: Cloudflare에 중계 올리기
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_DISPATCH_TOKEN: ${{ secrets.NJT_DISPATCH_TOKEN }}
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers"
+          out="$RUNNER_TEMP/cloudflare.json"
+
+          # Cloudflare를 부르고, 실패하면 오류 코드와 메시지, 확인할 점만 보여 주고 멈춥니다. 토큰과 요청 본문은 출력하지 않습니다.
+          # 사용법: cf <단계 이름> <실패할 때 안내> <curl 인자...>
+          cf() {
+            local label="$1" hint="$2"; shift 2
+            if ! curl -sS --max-time 60 -o "$out" -H "Authorization: Bearer $CF_API_TOKEN" "$@"; then
+              echo "::error::$label 실패: Cloudflare에 연결하지 못했습니다."
+              exit 1
+            fi
+            if ! jq -e '.success == true' "$out" >/dev/null 2>&1; then
+              echo "::error::$label 실패: $(jq -c '[.errors[]? | {code, message}]' "$out" 2>/dev/null || echo '응답을 읽지 못했습니다')"
+              echo "$hint"
+              exit 1
+            fi
+          }
+          check_token="API 토큰 권한(계정 > Workers 스크립트 > 편집)과 계정 ID(CLOUDFLARE_ACCOUNT_ID)를 확인하세요."
+
+          # 1. 계정의 workers.dev 하위 도메인
+          cf "workers.dev 하위 도메인 확인" \
+            "처음 쓰는 Cloudflare 계정이면 대시보드의 Workers & Pages 화면을 한 번 열어 workers.dev 하위 도메인을 먼저 만드세요. 그래도 실패하면 $check_token" \
+            "$api/subdomain"
+          sub=$(jq -r '.result.subdomain // empty' "$out")
+          if ! printf '%s' "$sub" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
+            echo "::error::이 Cloudflare 계정에 workers.dev 하위 도메인이 없습니다. 대시보드의 Workers & Pages 화면을 한 번 열어 하위 도메인을 만든 뒤 다시 실행하세요."
+            exit 1
+          fi
+
+          # 2. 중계 코드 올리기. 이미 넣어 둔 비밀 값(GitHub 토큰)은 유지합니다.
+          jq -n --arg date "$COMPATIBILITY_DATE" \
+            '{main_module: "refresh.mjs", compatibility_date: $date, keep_bindings: ["secret_text"]}' > "$RUNNER_TEMP/metadata.json"
+          cf "중계 코드 올리기" "$check_token" -X PUT "$api/scripts/$WORKER_NAME" \
+            -F "metadata=@$RUNNER_TEMP/metadata.json;type=application/json" \
+            -F "refresh.mjs=@worker/refresh.mjs;type=application/javascript+module"
+
+          # 3. GitHub 토큰을 비밀 값 GH_TOKEN 으로 넣기. 값은 jq가 환경 변수에서 직접 읽어 명령줄에 나타나지 않고, 잠시 쓴 임시 파일은 바로 지웁니다.
+          jq -n '{name: "GH_TOKEN", text: env.GH_DISPATCH_TOKEN, type: "secret_text"}' > "$RUNNER_TEMP/secret.json"
+          cf "GitHub 토큰 넣기" "$check_token" -X PUT "$api/scripts/$WORKER_NAME/secrets" \
+            -H "Content-Type: application/json" --data-binary "@$RUNNER_TEMP/secret.json"
+          rm -f "$RUNNER_TEMP/secret.json"
+
+          # 4. workers.dev 주소 켜기
+          cf "workers.dev 주소 켜기" "$check_token" -X POST "$api/scripts/$WORKER_NAME/subdomain" \
+            -H "Content-Type: application/json" --data '{"enabled":true}'
+
+          # 5. 응답 확인. 새 주소는 퍼지는 데 1~2분 걸릴 수 있습니다.
+          url="https://$WORKER_NAME.$sub.workers.dev"
+          for attempt in $(seq 1 12); do
+            if curl -sS --max-time 15 "$url/health" 2>/dev/null | jq -e '.ok == true and .configured == true' >/dev/null 2>&1; then
+              echo "중계 주소: $url"
+              {
+                echo "### 갱신 요청 중계"
+                echo ""
+                echo "- 주소: $url"
+                echo "- 다음 GitHub Pages 실행부터 사이트에 \"갱신 요청\" 버튼이 나타납니다."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::중계가 2분 동안 응답하지 않았습니다: $url/health"
+          exit 1

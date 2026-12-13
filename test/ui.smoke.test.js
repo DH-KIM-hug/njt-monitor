@@ -8,6 +8,8 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
+const { applyRefreshOrigin } = require('../scripts/build-pages');
 
 const ROOT = path.resolve(__dirname, '..');
 const FIXTURES = path.join(__dirname, 'fixtures', 'data');
@@ -191,8 +193,9 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
     await page.waitForSelector('#tab-prespecs[aria-selected="true"]');
     await page.waitForSelector('#list tbody tr.item-row');
 
-    // 정적 모드: 새로고침·종료 버튼은 숨기고 안내를 보여줍니다.
+    // 정적 모드: 새로고침·종료 버튼은 숨기고 안내를 보여줍니다. 중계 주소가 없으면 갱신 요청 버튼도 숨깁니다.
     assert.equal(await page.isVisible('#refresh-btn'), false);
+    assert.equal(await page.isVisible('#request-btn'), false);
     assert.equal(await page.locator('#static-notice').count(), 0, '안내 문구는 제거되어야 함');
     assert.equal(await page.locator('#mode-label').count(), 0, '모드 표시는 제거되어야 함');
     // 글꼴: Pretendard 가 실제로 적용되어야 함 (사이트 안에 포함된 파일을 사용)
@@ -595,6 +598,156 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
   } finally {
     if (browser) await browser.close();
     server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** 중계(worker/refresh.mjs)를 Node HTTP 서버에 올립니다. GitHub 응답만 흉내 냅니다. */
+async function startRelay(allowedOrigin, scenario) {
+  const { handle } = await import(pathToFileURL(path.join(ROOT, 'worker', 'refresh.mjs')).href);
+  const dispatches = [];
+  const githubFetch = async (url, init = {}) => {
+    if ((init.method || 'GET') === 'POST') {
+      dispatches.push(JSON.parse(init.body));
+      return new Response(null, { status: scenario.dispatchStatus || 204 });
+    }
+    return new Response(JSON.stringify({ workflow_runs: scenario.runs || [] }), { status: 200 });
+  };
+  const relay = { dispatches, requests: 0, state: null };
+  const server = http.createServer(async (req, res) => {
+    relay.requests += 1;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const headers = {};
+    if (req.headers.origin) headers.Origin = req.headers.origin;
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    const request = new Request(`http://127.0.0.1${req.url}`, {
+      method: req.method,
+      headers,
+      body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks),
+    });
+    const response = await handle(request, { GH_TOKEN: 'test-token', ALLOWED_ORIGINS: allowedOrigin }, {
+      fetch: githubFetch,
+      state: relay.state,
+      log: () => {},
+    });
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  relay.server = server;
+  relay.origin = `http://127.0.0.1:${server.address().port}`;
+  relay.reset = () => {
+    relay.state = { lastRequestedAt: 0, inFlight: false, cached: null };
+  };
+  relay.reset();
+  return relay;
+}
+
+test('갱신 요청 버튼: 중계 주소가 있으면 보이고, 중계의 판단마다 알맞은 안내를 보여 주며, 포커스를 잃지 않는다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-request-'));
+  buildStaticCopy(dir);
+  const site = await serve(dir);
+  const siteOrigin = `http://127.0.0.1:${site.address().port}`;
+  const scenario = { runs: [], dispatchStatus: 204 };
+  const relay = await startRelay(siteOrigin, scenario);
+  // 빌드와 같은 함수로 중계 주소와 CSP를 넣고, 시험에서는 버튼 쉬는 시간을 줄입니다.
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, applyRefreshOrigin(fs.readFileSync(indexPath, 'utf8'), relay.origin)
+    .replace('data-mode="static"', 'data-mode="static" data-request-pause-ms="1000"'), 'utf8');
+
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`${siteOrigin}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+
+    const button = page.locator('#request-btn');
+    assert.equal(await button.isVisible(), true, '중계 주소가 있으면 갱신 요청 버튼이 보여야 함');
+    assert.equal(await button.textContent(), '갱신 요청');
+    assert.equal(await page.isVisible('#refresh-btn'), false);
+
+    const status = () => page.textContent('#global-status');
+    const press = async (expected) => {
+      await page.waitForFunction(() => document.getElementById('request-btn').getAttribute('aria-disabled') === 'false');
+      await page.evaluate(() => { document.getElementById('global-status').textContent = ''; });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        (text) => document.getElementById('global-status').textContent.includes(text),
+        expected,
+        { timeout: 5000 },
+      );
+      const message = await status();
+      assert.equal(/[—·]/.test(message), false, `em dash와 가운데 점은 쓰지 않음: ${message}`);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'request-btn', '누른 뒤에도 버튼에 포커스가 남아야 함');
+      return message;
+    };
+
+    // 1. 요청됨: 중계가 main 으로 실행을 요청합니다. 응답 뒤에는 잠시 눌러도 다시 요청하지 않습니다.
+    await press('갱신을 요청했습니다.');
+    assert.deepEqual(relay.dispatches, [{ ref: 'main' }]);
+    assert.equal(await button.getAttribute('aria-disabled'), 'true');
+    // Playwright 의 보통 클릭은 버튼이 다시 켜질 때까지 기다리므로, 쉬는 동안 바로 누르도록 force 를 씁니다.
+    const before = relay.requests;
+    await button.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(relay.requests, before, '쉬는 동안에는 요청하지 않아야 함');
+    // 쉬는 동안 커서를 올려도 파란 그라데이션으로 바뀌지 않습니다.
+    await button.hover();
+    assert.equal(await button.evaluate((el) => getComputedStyle(el).backgroundImage), 'none');
+
+    // 2. 진행 중
+    relay.reset();
+    scenario.runs = [{ head_branch: 'main', status: 'in_progress', created_at: new Date(Date.now() - 3 * 60000).toISOString() }];
+    await press('지금 갱신이 진행 중입니다.');
+
+    // 3. 30분 안에 실행함
+    relay.reset();
+    scenario.runs = [{ head_branch: 'main', status: 'completed', created_at: new Date(Date.now() - 10 * 60000).toISOString() }];
+    assert.equal(await press('분 뒤에 다시 요청할 수 있습니다.'), '10분 전에 갱신을 실행했습니다. 20분 뒤에 다시 요청할 수 있습니다.');
+
+    // 4. 하루 한도
+    relay.reset();
+    scenario.runs = Array.from({ length: 8 }, () => ({ head_branch: 'main', status: 'completed', created_at: new Date(Date.now() - 1000).toISOString() }));
+    assert.equal(await press('오늘 갱신 횟수'), '오늘 갱신 횟수(8회)를 모두 썼습니다. 내일 다시 요청할 수 있습니다.');
+
+    // 5. GitHub 오류
+    relay.reset();
+    scenario.runs = [];
+    scenario.dispatchStatus = 403;
+    await press('갱신을 요청하지 못했습니다.');
+    assert.equal(relay.dispatches.length, 2);
+
+    // 6. 중계가 꺼져 있음
+    await new Promise((resolve) => relay.server.close(resolve));
+    await press('갱신을 요청하지 못했습니다.');
+
+    // 좁은 화면에서도 버튼 때문에 가로로 넘치지 않습니다.
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '320px에서 가로로 넘침');
+    assert.equal(await button.isVisible(), true);
+
+    // 연결이 끊긴 마지막 시험의 오류 한 건 말고는 콘솔 오류가 없어야 합니다 (CSP 차단 없음).
+    const unexpected = errors.filter((e) => !/Failed to load resource|ERR_CONNECTION_REFUSED|Failed to fetch/.test(e));
+    assert.deepEqual(unexpected, []);
+    assert.equal(errors.some((e) => /Content Security Policy/.test(e)), false, 'CSP가 중계 요청을 막으면 안 됨');
+  } finally {
+    if (browser) await browser.close();
+    site.close();
+    if (relay.server.listening) relay.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

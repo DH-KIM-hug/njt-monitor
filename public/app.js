@@ -35,6 +35,7 @@ const state = {
   statusKey: '',
   pollTimer: null,
   olderOpen: {},
+  request: 'idle', // 갱신 요청 버튼: idle(누를 수 있음), sending(요청 중), paused(잠시 쉼)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -579,6 +580,11 @@ function renderHeader() {
   ] : []));
   $('refresh-btn').hidden = IS_STATIC;
   $('shutdown-btn').hidden = IS_STATIC;
+  // 갱신 요청 버튼은 비활성일 때도 포커스를 잃지 않도록 disabled 대신 aria-disabled 를 씁니다.
+  const request = $('request-btn');
+  request.hidden = !REQUEST_ENDPOINT;
+  request.setAttribute('aria-disabled', state.request === 'idle' ? 'false' : 'true');
+  request.textContent = state.request === 'sending' ? '요청 중' : '갱신 요청';
   const refresh = $('refresh-btn');
   refresh.disabled = state.running;
   refresh.textContent = state.running ? '수집 중' : '새로고침';
@@ -776,6 +782,71 @@ async function shutdown() {
   setGlobal('프로그램이 종료되었습니다. 이 창을 닫아도 됩니다.');
 }
 
+/* 정적 페이지의 갱신 요청: 누구나 누를 수 있고, 중계(Cloudflare Worker)가 GitHub Actions 실행을 요청합니다.
+   중계는 진행 중인 실행, 30분 안의 실행, 하루 횟수를 확인하고 결과를 알려 줍니다 (worker/refresh.mjs). */
+const REQUEST_ENDPOINT = (() => {
+  if (!IS_STATIC) return null;
+  const base = safeUrl(document.documentElement.getAttribute('data-refresh-url'));
+  return base ? new URL('/refresh', base).href : null;
+})();
+// 연달아 누르지 않도록 응답 뒤 잠시 쉽니다. 화면 시험에서는 data-request-pause-ms 로 줄입니다.
+const REQUEST_PAUSE_MS = Number(document.documentElement.getAttribute('data-request-pause-ms')) || 30 * 1000;
+const REQUEST_FAILED = '갱신을 요청하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+
+/** 중계 응답을 안내 문장으로 바꿉니다. 응답의 숫자는 정수일 때만 씁니다. */
+function requestMessage(httpStatus, body) {
+  const kind = body && typeof body.status === 'string' ? body.status : '';
+  const int = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  if (httpStatus === 202 && kind === 'requested') {
+    return '갱신을 요청했습니다. 수집과 배포에 10~15분쯤 걸리고, 끝나면 이 화면에 자동으로 반영됩니다.';
+  }
+  if (kind === 'busy') return '지금 갱신이 진행 중입니다. 끝나면 이 화면에 자동으로 반영됩니다.';
+  if (kind === 'recent') {
+    const ago = int(body.minutesAgo);
+    const wait = int(body.retryAfterMinutes);
+    const when = ago === null ? '조금 전에' : ago === 0 ? '방금' : `${ago}분 전에`;
+    return `${when} 갱신을 실행했습니다. ${wait ? `${wait}분 뒤에` : '잠시 뒤'} 다시 요청할 수 있습니다.`;
+  }
+  if (kind === 'limit') {
+    const limit = int(body.limit);
+    return `오늘 갱신 횟수${limit ? `(${limit}회)` : ''}를 모두 썼습니다. 내일 다시 요청할 수 있습니다.`;
+  }
+  return REQUEST_FAILED;
+}
+
+async function requestRefresh() {
+  if (!REQUEST_ENDPOINT || state.request !== 'idle') return;
+  state.request = 'sending';
+  renderHeader();
+  let message = REQUEST_FAILED;
+  try {
+    const res = await fetch(REQUEST_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    message = requestMessage(res.status, body);
+  } catch {
+    // 연결 실패: 기본 안내를 씁니다.
+  }
+  setGlobal(message);
+  state.request = 'paused';
+  renderHeader();
+  setTimeout(() => {
+    state.request = 'idle';
+    renderHeader();
+  }, REQUEST_PAUSE_MS);
+}
+
 /* ───────── 움직임: 사용자가 누른 동작에서만 짧게. 움직임 줄이기 설정이면 없이 ───────── */
 
 const REDUCE_MOTION = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -910,6 +981,7 @@ function bindEvents() {
   });
   $('list').addEventListener('click', onListClick);
   $('company').addEventListener('click', onListClick);
+  $('request-btn').addEventListener('click', requestRefresh);
   $('refresh-btn').addEventListener('click', refresh);
   $('shutdown-btn').addEventListener('click', shutdown);
 }

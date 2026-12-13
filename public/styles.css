@@ -681,7 +681,8 @@ a {
   border-color: var(--faint);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   color: var(--faint);
   background: #f9fafb;
   border-color: var(--line);
@@ -700,7 +701,8 @@ a {
   border-color: var(--accent-ink);
 }
 
-.btn-primary:disabled {
+.btn-primary:disabled,
+.btn-primary[aria-disabled="true"] {
   background: #93c5fd;
   border-color: #93c5fd;
   color: #1e3a8a;
@@ -1222,7 +1224,7 @@ body {
   box-shadow: 0 6px 16px rgba(29, 78, 216, 0.25);
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: linear-gradient(135deg, #1e40af, #2563eb);
 }
 
