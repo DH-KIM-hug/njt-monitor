@@ -226,3 +226,5 @@ version.json
 ```
 
 static 모드의 화면은 `/api/...`를 호출하지 않고 `data/...` 상대 경로만 읽습니다. 새로고침 버튼은 숨깁니다.
+
+빌드할 때 `NJT_REFRESH_URL`(갱신 요청 중계의 https 출처)이 있으면 `<html data-mode="static" data-refresh-url="…">`로 넣고, CSP `connect-src`에 그 출처를 더합니다. 화면은 이 값이 있을 때만 **갱신 요청** 버튼을 보여 주고 `POST {출처}/refresh`를 부릅니다. 중계의 응답 형식은 `docs/REFRESH-BUTTON.md`에 있습니다.
