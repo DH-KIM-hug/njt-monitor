@@ -56,7 +56,10 @@ function walk(dir, out = []) {
   return out;
 }
 
-/** 배포 파일에 있으면 안 되는 문자열 목록. 인증키 값은 실행 환경에서만 알 수 있으므로 따로 추가합니다. */
+/**
+ * 배포 파일에 있으면 안 되는 문자열(또는 정규식) 목록. 인증키 값은 실행 환경에서만 알 수 있으므로 따로 추가합니다.
+ * GitHub 토큰은 실제 토큰 모양(접두어 뒤에 긴 영숫자)만 찾습니다. 공고 내용에 접두어만 우연히 들어가도 빌드가 멈추지 않게 합니다.
+ */
 function forbiddenTexts(serviceKey, otherSecrets = []) {
   const rules = [
     ['ServiceKey', 'ServiceKey 문자열'],
@@ -64,8 +67,8 @@ function forbiddenTexts(serviceKey, otherSecrets = []) {
     ['NJT_SERVICE_KEY=', '환경변수 설정 문자열'],
     ['"contact"', '연락처 필드'],
     ['"ceoName"', '대표자 이름 필드'],
-    ['github_pat_', 'GitHub 토큰 형식'],
-    ['ghp_', 'GitHub 토큰 형식'],
+    [/\bgithub_pat_[A-Za-z0-9_]{22,}/, 'GitHub 토큰 형식'],
+    [/\bgh[pousr]_[A-Za-z0-9]{36}\b/, 'GitHub 토큰 형식'],
   ];
   if (serviceKey) {
     rules.push([serviceKey, '설정된 인증키 값']);
@@ -84,7 +87,7 @@ function scanOutput(outDir, serviceKey, otherSecrets = []) {
     const text = fs.readFileSync(file, 'utf8');
     for (const [needle, label] of rules) {
       // 파일 이름과 규칙 이름만 알려줍니다. 찾은 내용은 출력하지 않습니다.
-      if (text.includes(needle)) {
+      if (needle instanceof RegExp ? needle.test(text) : text.includes(needle)) {
         throw new Error(`배포 검사 실패: ${path.relative(outDir, file)} 에 ${label}이(가) 있어 빌드를 중단했습니다.`);
       }
     }

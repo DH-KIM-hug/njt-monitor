@@ -1,13 +1,25 @@
 name: GitHub Pages
+# 사이트의 "갱신 요청" 버튼이 요청한 실행(source=button)은 제목을 "갱신 요청 버튼"으로 붙입니다.
+# 중계(worker/refresh.mjs)와 정기 실행은 이 제목으로 버튼 실행을 따로 셉니다. 나머지 실행은 GitHub 기본 제목을 씁니다.
+run-name: ${{ inputs.source == 'button' && '갱신 요청 버튼' || '' }}
 
 on:
   push:
     branches:
       - main
       - ccr-c1030c7a-mvtsrz
-  # 정기 실행은 Claude 예약 작업이 workflow_dispatch로 요청합니다 (한국시간 09:17·12:17·15:17·18:17).
+  # 정기 실행은 Claude 예약 작업이 workflow_dispatch로 요청합니다 (한국시간 09:17, 12:17, 15:17, 18:17).
   # GitHub 자체 cron은 1시간에서 5시간 넘게 늦게 실행되고, 요청과 겹쳐 실행을 취소할 수 있어서 제거했습니다.
   workflow_dispatch:
+    inputs:
+      source:
+        description: '요청한 곳 (button 은 사이트의 갱신 요청 버튼 전용)'
+        type: choice
+        options:
+          - manual
+          - button
+        default: manual
+        required: false
 
 permissions:
   contents: read
@@ -44,9 +56,9 @@ jobs:
           NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
         run: |
           mkdir -p .cache/data
-          # 개발 브랜치 푸시는 수집하지 않습니다 (API 호출 한도를 씁니다). 기본 브랜치 푸시, 예약, 수동 실행만 수집합니다.
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::notice::개발 브랜치 푸시는 수집하지 않습니다. 자료는 이전 배포에서 가져옵니다."
+          # main 이 아닌 브랜치의 실행(개발 브랜치 푸시, 시험 실행)은 수집하지 않습니다 (API 호출 한도를 씁니다).
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::notice::main 이 아닌 브랜치 실행은 수집하지 않습니다. 자료는 이전 배포에서 가져옵니다."
             exit 0
           fi
           if [ -z "$NJT_SERVICE_KEY" ]; then
@@ -77,7 +89,12 @@ jobs:
             echo "::notice::Cloudflare 시크릿이 없어 갱신 요청 버튼 없이 만듭니다."
             exit 0
           fi
-          sub=$(curl -sS --max-time 20 -H "Authorization: Bearer $CF_API_TOKEN" \
+          if ! [[ "$CF_API_TOKEN" =~ ^[A-Za-z0-9_-]+$ && "$CF_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "::warning::Cloudflare 시크릿 값의 형식이 맞지 않아 갱신 요청 버튼 없이 만듭니다 (공백이나 줄바꿈이 섞였는지 확인하세요)."
+            exit 0
+          fi
+          # 토큰은 명령줄 인자가 아니라 curl 설정(-K)으로 넘깁니다.
+          sub=$(curl -sS --max-time 20 -K <(printf 'header = "Authorization: Bearer %s"\n' "$CF_API_TOKEN") \
             "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/subdomain" \
             | jq -r 'if .success == true then (.result.subdomain // "") else "" end' 2>/dev/null) || sub=""
           if ! printf '%s' "$sub" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then

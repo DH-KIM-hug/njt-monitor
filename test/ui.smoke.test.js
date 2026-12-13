@@ -638,7 +638,7 @@ async function startRelay(allowedOrigin, scenario) {
   relay.server = server;
   relay.origin = `http://127.0.0.1:${server.address().port}`;
   relay.reset = () => {
-    relay.state = { lastRequestedAt: 0, inFlight: false, cached: null };
+    relay.state = { lastRequestedAt: 0, inFlightSince: 0, cached: null };
   };
   relay.reset();
   return relay;
@@ -696,9 +696,9 @@ test('갱신 요청 버튼: 중계 주소가 있으면 보이고, 중계의 판�
       return message;
     };
 
-    // 1. 요청됨: 중계가 main 으로 실행을 요청합니다. 응답 뒤에는 잠시 눌러도 다시 요청하지 않습니다.
+    // 1. 요청됨: 중계가 main 으로 버튼 실행(source=button)을 요청합니다. 응답 뒤에는 잠시 눌러도 다시 요청하지 않습니다.
     await press('갱신을 요청했습니다.');
-    assert.deepEqual(relay.dispatches, [{ ref: 'main' }]);
+    assert.deepEqual(relay.dispatches, [{ ref: 'main', inputs: { source: 'button' } }]);
     assert.equal(await button.getAttribute('aria-disabled'), 'true');
     // Playwright 의 보통 클릭은 버튼이 다시 켜질 때까지 기다리므로, 쉬는 동안 바로 누르도록 force 를 씁니다.
     const before = relay.requests;
@@ -719,10 +719,14 @@ test('갱신 요청 버튼: 중계 주소가 있으면 보이고, 중계의 판�
     scenario.runs = [{ head_branch: 'main', status: 'completed', created_at: new Date(Date.now() - 10 * 60000).toISOString() }];
     assert.equal(await press('분 뒤에 다시 요청할 수 있습니다.'), '10분 전에 갱신을 실행했습니다. 20분 뒤에 다시 요청할 수 있습니다.');
 
-    // 4. 하루 한도
+    // 4. 하루 한도: 버튼 실행 4번, 또는 main 실행 전체 10번
+    const doneRun = (title) => ({ head_branch: 'main', status: 'completed', conclusion: 'success', display_title: title, created_at: new Date(Date.now() - 1000).toISOString() });
     relay.reset();
-    scenario.runs = Array.from({ length: 8 }, () => ({ head_branch: 'main', status: 'completed', created_at: new Date(Date.now() - 1000).toISOString() }));
-    assert.equal(await press('오늘 갱신 횟수'), '오늘 갱신 횟수(8회)를 모두 썼습니다. 내일 다시 요청할 수 있습니다.');
+    scenario.runs = Array.from({ length: 4 }, () => doneRun('갱신 요청 버튼'));
+    assert.equal(await press('오늘 버튼으로'), '오늘 버튼으로 요청할 수 있는 갱신(4회)을 모두 썼습니다. 정기 갱신은 그대로 진행되고, 내일 다시 요청할 수 있습니다.');
+    relay.reset();
+    scenario.runs = Array.from({ length: 10 }, () => doneRun('GitHub Pages'));
+    assert.equal(await press('오늘 갱신 횟수'), '오늘 갱신 횟수(10회)를 모두 썼습니다. 내일 다시 요청할 수 있습니다.');
 
     // 5. GitHub 오류
     relay.reset();

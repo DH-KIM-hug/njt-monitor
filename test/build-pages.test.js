@@ -188,26 +188,43 @@ test('중계 주소가 https 출처가 아니면 출력 폴더를 지우기 전�
   });
 });
 
-test('GitHub 토큰 형식이나 설정된 토큰 값이 배포 파일에 있으면 빌드를 실패시킨다', () => {
+/** 공고 이름에 text 를 넣고 빌드해 오류 메시지를 돌려줍니다. 성공하면 빈 문자열. */
+function buildWithBidName(text, env = {}) {
+  let message = '';
+  withDirs(({ raw, out }) => {
+    makeRaw(raw);
+    const bidsPath = path.join(raw, 'bids.json');
+    const bids = JSON.parse(fs.readFileSync(bidsPath, 'utf8'));
+    bids.items[0].name = text;
+    fs.writeFileSync(bidsPath, JSON.stringify(bids), 'utf8');
+    try {
+      buildSite({ rawDir: raw, outDir: out, rootDir: ROOT, now: NOW, env });
+    } catch (err) {
+      message = err.message;
+    }
+  });
+  return message;
+}
+
+test('GitHub 토큰 모양이나 설정된 토큰 값이 배포 파일에 있으면 빌드를 실패시킨다', () => {
+  // 가짜 토큰은 실행할 때 만듭니다. 저장소에 토큰 모양 문자열을 두지 않기 위해서입니다.
+  const finePat = 'github_pat_' + '1A'.repeat(11) + '_' + 'b9'.repeat(29) + 'c';
+  const classicPat = 'gh' + 'p_' + 'Z7'.repeat(18);
   for (const [text, env] of [
-    ['github_pat_샘플', {}],
-    ['ghp_샘플', {}],
+    [`토큰 ${finePat} 노출`, {}],
+    [`토큰 "${classicPat}" 노출`, {}],
     ['실수로 들어간 cf-token-sample-value', { CLOUDFLARE_API_TOKEN: 'cf-token-sample-value' }],
   ]) {
-    withDirs(({ raw, out }) => {
-      makeRaw(raw);
-      const bidsPath = path.join(raw, 'bids.json');
-      const bids = JSON.parse(fs.readFileSync(bidsPath, 'utf8'));
-      bids.items[0].name = text;
-      fs.writeFileSync(bidsPath, JSON.stringify(bids), 'utf8');
-      let message = '';
-      try {
-        buildSite({ rawDir: raw, outDir: out, rootDir: ROOT, now: NOW, env });
-      } catch (err) {
-        message = err.message;
-      }
-      assert.ok(message.includes('배포 검사 실패'), text);
-      assert.equal(message.includes('cf-token-sample-value'), false, '찾은 값은 출력하지 않음');
-    });
+    const message = buildWithBidName(text, env);
+    assert.ok(message.includes('배포 검사 실패'), text.slice(0, 20));
+    for (const secret of [finePat, classicPat, 'cf-token-sample-value']) {
+      assert.equal(message.includes(secret), false, '찾은 값은 출력하지 않음');
+    }
+  }
+});
+
+test('토큰 접두어만 들어간 공고 이름은 빌드를 멈추지 않는다', () => {
+  for (const text of ['ghp_샘플 장비 구매', 'github_pat_ 설명서', 'xghp_' + 'a'.repeat(36) + '1']) {
+    assert.equal(buildWithBidName(text), '', text.slice(0, 20));
   }
 });

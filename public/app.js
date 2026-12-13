@@ -809,7 +809,11 @@ function requestMessage(httpStatus, body) {
   }
   if (kind === 'limit') {
     const limit = int(body.limit);
-    return `오늘 갱신 횟수${limit ? `(${limit}회)` : ''}를 모두 썼습니다. 내일 다시 요청할 수 있습니다.`;
+    const times = limit ? `(${limit}회)` : '';
+    if (body.scope === 'button') {
+      return `오늘 버튼으로 요청할 수 있는 갱신${times}을 모두 썼습니다. 정기 갱신은 그대로 진행되고, 내일 다시 요청할 수 있습니다.`;
+    }
+    return `오늘 갱신 횟수${times}를 모두 썼습니다. 내일 다시 요청할 수 있습니다.`;
   }
   return REQUEST_FAILED;
 }
