@@ -8,6 +8,8 @@ const fs = require('fs');
 const http = require('http');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
+const { applyRefreshOrigin } = require('../scripts/build-pages');
 
 const ROOT = path.resolve(__dirname, '..');
 const FIXTURES = path.join(__dirname, 'fixtures', 'data');
@@ -54,10 +56,29 @@ function buildStaticCopy(dir) {
   shiftFile(path.join(dir, 'version.json'));
 }
 
-function serve(dir) {
+/**
+ * 정적 파일 서버.
+ * failOnce: 이 경로들은 다음 요청 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내).
+ * failing: 이 Set 에 있는 경로는 503 으로 답합니다. 시험 중에 빼면 그때부터 정상으로 답합니다.
+ * blocked: 이 Set 에 있는 경로는 404 로 답합니다. 시험 중에 빼면 그때부터 정상으로 답합니다.
+ * counts: Map 을 넘기면 경로별 요청 수를 셉니다.
+ */
+function serve(dir, { failOnce = [], failing = new Set(), blocked = new Set(), counts = null } = {}) {
+  const pending = new Set(failOnce);
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      if (counts) counts.set(urlPath, (counts.get(urlPath) || 0) + 1);
+      if (pending.delete(urlPath) || failing.has(urlPath)) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      if (blocked.has(urlPath)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       const file = path.join(dir, urlPath === '/' ? 'index.html' : urlPath);
       if (!file.startsWith(dir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
         res.writeHead(404);
@@ -107,6 +128,164 @@ test('정적 화면: 열려 있는 동안 새 자료가 나오면 새로고침 �
       { timeout: 15000 },
     );
     assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '목록이 그대로 유지되어야 함');
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 처음 불러오기에 실패해도 새 자료 확인을 시작해, 다음 확인에서 목록과 키워드를 채운다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-recover-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
+    .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
+  // 첫 version.json 요청만 실패합니다. 상태 파일은 시험이 풀어 줄 때까지 막아 두어, 실패한 화면을 확인할 시간을 둡니다.
+  const blocked = new Set(['/data/status.json']);
+  const server = await serve(dir, { failOnce: ['/version.json'], blocked });
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForFunction(() => document.getElementById('global-status').textContent.includes('자료를 불러오지 못했습니다'));
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 0);
+
+    blocked.delete('/data/status.json');
+    await page.waitForFunction(
+      () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '다음 확인에서 목록을 채워야 함');
+    assert.equal((await page.textContent('#keyword-view')).includes('불러오지 못했습니다'), false, '키워드 설정도 다시 가져와야 함');
+    assert.match(await page.textContent('#version-line'), /버전/);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 새 자료 확인 중 못 가져온 파일은 다음 확인에서 다시 가져오고, 바뀐 키워드 설정도 반영한다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-retry-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
+    .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
+  const failing = new Set();
+  const counts = new Map();
+  const server = await serve(dir, { failing, counts });
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    // 안내 문구가 바뀌는 순서를 기록합니다.
+    await page.evaluate(() => {
+      const target = document.getElementById('global-status');
+      window.__messages = [];
+      new MutationObserver(() => window.__messages.push(target.textContent))
+        .observe(target, { childList: true, characterData: true, subtree: true });
+    });
+
+    // 예약 수집이 끝나 키워드 설정과 상태 파일이 바뀌었고, 사전규격 자료 파일은 시험이 풀어 줄 때까지 실패하는 상황
+    const keywordsPath = path.join(dir, 'data', 'keywords.json');
+    const keywords = JSON.parse(fs.readFileSync(keywordsPath, 'utf8'));
+    keywords.keywords = [...keywords.keywords, '새키워드시험'];
+    fs.writeFileSync(keywordsPath, JSON.stringify(keywords), 'utf8');
+    failing.add('/data/prespecs.json');
+    const before = counts.get('/data/prespecs.json') || 0;
+    const statusPath = path.join(dir, 'data', 'status.json');
+    const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    status.updatedAt = new Date(Date.now() + 1000).toISOString();
+    fs.writeFileSync(statusPath, JSON.stringify(status), 'utf8');
+
+    // 실패하는 동안 확인할 때마다 다시 가져와야 하고, 반영했다고 하면 안 됩니다.
+    const retried = async () => {
+      for (let waited = 0; waited < 15000; waited += 50) {
+        if ((counts.get('/data/prespecs.json') || 0) - before >= 2) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    };
+    assert.ok(await retried(), '실패한 파일을 다음 확인에서 다시 가져와야 함');
+    const whileFailing = await page.evaluate(() => window.__messages);
+    assert.ok(whileFailing.some((m) => m.includes('자료 1개를 불러오지 못했습니다')), `실패 안내가 보여야 함: ${JSON.stringify(whileFailing)}`);
+    assert.equal(whileFailing.some((m) => m.includes('새 자료를 반영했습니다')), false, `실패하는 동안 반영했다고 하지 않음: ${JSON.stringify(whileFailing)}`);
+
+    // 파일이 다시 나오면 다음 확인에서 반영합니다.
+    failing.delete('/data/prespecs.json');
+    await page.waitForFunction(
+      () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 2);
+    assert.match(await page.textContent('#keyword-view'), /새키워드시험/, '바뀐 키워드 설정을 반영해야 함');
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 브라우저에 남은 이전 index.html(갱신 요청 버튼 없음)과 새 app.js 를 함께 받아도 오류 없이 동작한다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-oldpage-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  const html = fs.readFileSync(indexPath, 'utf8');
+  const withoutButton = html.replace(/\s*<button[^>]*id="request-btn"[^>]*>[^<]*<\/button>/, '');
+  assert.notEqual(withoutButton, html, '시험용 페이지에서 버튼을 빼야 함');
+  fs.writeFileSync(indexPath, withoutButton, 'utf8');
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    // 목록이 나왔다면 버튼 연결(bindEvents) 뒤의 첫 불러오기까지 멈추지 않은 것입니다. 탭도 눌러 확인합니다.
+    await page.click('#tab-bids');
+    await page.waitForFunction(() => document.getElementById('tab-bids').getAttribute('aria-selected') === 'true');
+    assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
     server.close();
@@ -191,8 +370,9 @@ test('정적 화면: 탭, 검색, 24시간 필터, 업체 이력, 모바일 폭,
     await page.waitForSelector('#tab-prespecs[aria-selected="true"]');
     await page.waitForSelector('#list tbody tr.item-row');
 
-    // 정적 모드: 새로고침·종료 버튼은 숨기고 안내를 보여줍니다.
+    // 정적 모드: 새로고침·종료 버튼은 숨기고 안내를 보여줍니다. 중계 주소가 없으면 갱신 요청 버튼도 숨깁니다.
     assert.equal(await page.isVisible('#refresh-btn'), false);
+    assert.equal(await page.isVisible('#request-btn'), false);
     assert.equal(await page.locator('#static-notice').count(), 0, '안내 문구는 제거되어야 함');
     assert.equal(await page.locator('#mode-label').count(), 0, '모드 표시는 제거되어야 함');
     // 글꼴: Pretendard 가 실제로 적용되어야 함 (사이트 안에 포함된 파일을 사용)
@@ -595,6 +775,161 @@ test('움직임과 포커스: 탭을 누르면 짧게 나타나고, 움직임 �
   } finally {
     if (browser) await browser.close();
     server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** 중계(worker/refresh.mjs)를 Node HTTP 서버에 올립니다. GitHub 응답만 흉내 냅니다. */
+async function startRelay(allowedOrigin, scenario) {
+  const { handle } = await import(pathToFileURL(path.join(ROOT, 'worker', 'refresh.mjs')).href);
+  const dispatches = [];
+  const githubFetch = async (url, init = {}) => {
+    if ((init.method || 'GET') === 'POST') {
+      dispatches.push(JSON.parse(init.body));
+      return new Response(null, { status: scenario.dispatchStatus || 204 });
+    }
+    return new Response(JSON.stringify({ workflow_runs: scenario.runs || [] }), { status: 200 });
+  };
+  const relay = { dispatches, requests: 0, state: null };
+  const server = http.createServer(async (req, res) => {
+    relay.requests += 1;
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const headers = {};
+    if (req.headers.origin) headers.Origin = req.headers.origin;
+    if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
+    const request = new Request(`http://127.0.0.1${req.url}`, {
+      method: req.method,
+      headers,
+      body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks),
+    });
+    const env = { GH_TOKEN: 'test-token', ALLOWED_ORIGINS: allowedOrigin, BUTTON_DAILY_LIMIT: '4', DAILY_LIMIT: '10', COOLDOWN_MINUTES: '30' };
+    const response = await handle(request, env, {
+      fetch: githubFetch,
+      state: relay.state,
+      log: () => {},
+    });
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(Buffer.from(await response.arrayBuffer()));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  relay.server = server;
+  relay.origin = `http://127.0.0.1:${server.address().port}`;
+  relay.reset = () => {
+    relay.state = { lastRequestedAt: 0, inFlightSince: 0, cached: null, health: null };
+  };
+  relay.reset();
+  return relay;
+}
+
+test('갱신 요청 버튼: 중계 주소가 있으면 보이고, 중계의 판단마다 알맞은 안내를 보여 주며, 포커스를 잃지 않는다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-request-'));
+  buildStaticCopy(dir);
+  const site = await serve(dir);
+  const siteOrigin = `http://127.0.0.1:${site.address().port}`;
+  const scenario = { runs: [], dispatchStatus: 204 };
+  const relay = await startRelay(siteOrigin, scenario);
+  // 빌드와 같은 함수로 중계 주소와 CSP를 넣고, 시험에서는 버튼 쉬는 시간을 줄입니다.
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, applyRefreshOrigin(fs.readFileSync(indexPath, 'utf8'), relay.origin)
+    .replace('data-mode="static"', 'data-mode="static" data-request-pause-ms="1000"'), 'utf8');
+
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const errors = [];
+    page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`${siteOrigin}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+
+    const button = page.locator('#request-btn');
+    assert.equal(await button.isVisible(), true, '중계 주소가 있으면 갱신 요청 버튼이 보여야 함');
+    assert.equal(await button.textContent(), '갱신 요청');
+    assert.equal(await page.isVisible('#refresh-btn'), false);
+
+    const status = () => page.textContent('#global-status');
+    const press = async (expected) => {
+      await page.waitForFunction(() => document.getElementById('request-btn').getAttribute('aria-disabled') === 'false');
+      await page.evaluate(() => { document.getElementById('global-status').textContent = ''; });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(
+        (text) => document.getElementById('global-status').textContent.includes(text),
+        expected,
+        { timeout: 5000 },
+      );
+      const message = await status();
+      assert.equal(/[—·]/.test(message), false, `em dash와 가운데 점은 쓰지 않음: ${message}`);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'request-btn', '누른 뒤에도 버튼에 포커스가 남아야 함');
+      return message;
+    };
+
+    // 1. 요청됨: 중계가 main 으로 버튼 실행(source=button)을 요청합니다. 응답 뒤에는 잠시 눌러도 다시 요청하지 않습니다.
+    await press('갱신을 요청했습니다.');
+    assert.deepEqual(relay.dispatches, [{ ref: 'main', inputs: { source: 'button' } }]);
+    assert.equal(await button.getAttribute('aria-disabled'), 'true');
+    // Playwright 의 보통 클릭은 버튼이 다시 켜질 때까지 기다리므로, 쉬는 동안 바로 누르도록 force 를 씁니다.
+    const before = relay.requests;
+    await button.click({ force: true });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(relay.requests, before, '쉬는 동안에는 요청하지 않아야 함');
+    // 쉬는 동안 커서를 올려도 파란 그라데이션으로 바뀌지 않습니다.
+    await button.hover();
+    assert.equal(await button.evaluate((el) => getComputedStyle(el).backgroundImage), 'none');
+
+    // 2. 진행 중
+    relay.reset();
+    scenario.runs = [{ head_branch: 'main', status: 'in_progress', created_at: new Date(Date.now() - 3 * 60000).toISOString() }];
+    await press('지금 갱신이 진행 중입니다.');
+
+    // 3. 30분 안에 실행함
+    relay.reset();
+    scenario.runs = [{ head_branch: 'main', status: 'completed', created_at: new Date(Date.now() - 10 * 60000).toISOString() }];
+    assert.equal(await press('분 뒤에 다시 요청할 수 있습니다.'), '10분 전에 갱신을 실행했습니다. 20분 뒤에 다시 요청할 수 있습니다.');
+
+    // 4. 하루 한도: 버튼 실행 4번, 또는 main 실행 전체 10번
+    const doneRun = (title) => ({ head_branch: 'main', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', display_title: title, created_at: new Date(Date.now() - 1000).toISOString() });
+    relay.reset();
+    scenario.runs = Array.from({ length: 4 }, () => doneRun('갱신 요청 버튼'));
+    assert.equal(await press('오늘 버튼으로'), '오늘 버튼으로 요청할 수 있는 갱신(4회)을 모두 썼습니다. 정기 갱신은 그대로 진행되고, 내일 다시 요청할 수 있습니다.');
+    relay.reset();
+    scenario.runs = Array.from({ length: 10 }, () => doneRun('GitHub Pages'));
+    assert.equal(await press('오늘 갱신 횟수'), '오늘 갱신 횟수(10회)를 모두 썼습니다. 내일 다시 요청할 수 있습니다.');
+
+    // 5. GitHub 오류
+    relay.reset();
+    scenario.runs = [];
+    scenario.dispatchStatus = 403;
+    await press('갱신을 요청하지 못했습니다.');
+    assert.equal(relay.dispatches.length, 2);
+
+    // 6. 중계가 꺼져 있음
+    await new Promise((resolve) => relay.server.close(resolve));
+    await press('갱신을 요청하지 못했습니다.');
+
+    // 좁은 화면에서도 버튼 때문에 가로로 넘치지 않습니다.
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), '320px에서 가로로 넘침');
+    assert.equal(await button.isVisible(), true);
+
+    // 연결이 끊긴 마지막 시험의 오류 한 건 말고는 콘솔 오류가 없어야 합니다 (CSP 차단 없음).
+    const unexpected = errors.filter((e) => !/Failed to load resource|ERR_CONNECTION_REFUSED|Failed to fetch/.test(e));
+    assert.deepEqual(unexpected, []);
+    assert.equal(errors.some((e) => /Content Security Policy/.test(e)), false, 'CSP가 중계 요청을 막으면 안 됨');
+  } finally {
+    if (browser) await browser.close();
+    site.close();
+    if (relay.server.listening) relay.server.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

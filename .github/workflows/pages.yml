@@ -1,13 +1,25 @@
 name: GitHub Pages
+# 사이트의 "갱신 요청" 버튼이 요청한 실행(source=button)은 제목을 "갱신 요청 버튼"으로 붙입니다.
+# 중계(worker/refresh.mjs)와 정기 실행은 이 제목으로 버튼 실행을 따로 셉니다. 나머지 실행은 GitHub 기본 제목을 씁니다.
+run-name: ${{ inputs.source == 'button' && '갱신 요청 버튼' || '' }}
 
 on:
   push:
     branches:
       - main
       - ccr-c1030c7a-mvtsrz
-  # 정기 실행은 Claude 예약 작업이 workflow_dispatch로 요청합니다 (한국시간 09:17·12:17·15:17·18:17).
+  # 정기 실행은 Claude 예약 작업이 workflow_dispatch로 요청합니다 (한국시간 09:17, 12:17, 15:17, 18:17).
   # GitHub 자체 cron은 1시간에서 5시간 넘게 늦게 실행되고, 요청과 겹쳐 실행을 취소할 수 있어서 제거했습니다.
   workflow_dispatch:
+    inputs:
+      source:
+        description: '요청한 곳 (button 은 사이트의 갱신 요청 버튼 전용)'
+        type: choice
+        options:
+          - manual
+          - button
+        default: manual
+        required: false
 
 permissions:
   contents: read
@@ -15,7 +27,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  # 브랜치마다 따로 묶습니다. 같은 브랜치의 새 실행은 이전 실행을 취소하고, 개발 브랜치 실행은 main 실행을 취소하지 않습니다.
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -44,9 +57,9 @@ jobs:
           NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
         run: |
           mkdir -p .cache/data
-          # 개발 브랜치 푸시는 수집하지 않습니다 (API 호출 한도를 씁니다). 기본 브랜치 푸시, 예약, 수동 실행만 수집합니다.
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "::notice::개발 브랜치 푸시는 수집하지 않습니다. 자료는 이전 배포에서 가져옵니다."
+          # main 이 아닌 브랜치의 실행(개발 브랜치 푸시, 시험 실행)은 수집하지 않습니다 (API 호출 한도를 씁니다).
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::notice::main 이 아닌 브랜치 실행은 수집하지 않습니다. 자료는 이전 배포에서 가져옵니다."
             exit 0
           fi
           if [ -z "$NJT_SERVICE_KEY" ]; then
@@ -64,9 +77,43 @@ jobs:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: node scripts/restore-previous.js --data .cache/data
 
+      - name: 갱신 요청 중계 확인 (Cloudflare 시크릿이 있을 때만)
+        id: relay
+        env:
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: njt-refresh
+        run: |
+          # 중계(.github/workflows/refresh-worker.yml 로 올림)가 응답하고 GitHub가 중계의 토큰을 거절하지 않을 때만 "갱신 요청" 버튼을 켭니다.
+          # 확인에 실패해도 배포는 계속하고, 버튼만 뺍니다.
+          if [ -z "$CF_API_TOKEN" ] || [ -z "$CF_ACCOUNT_ID" ]; then
+            echo "::notice::Cloudflare 시크릿이 없어 갱신 요청 버튼 없이 만듭니다."
+            exit 0
+          fi
+          if ! [[ "$CF_API_TOKEN" =~ ^[A-Za-z0-9_-]+$ && "$CF_ACCOUNT_ID" =~ ^[0-9a-f]{32}$ ]]; then
+            echo "::warning::Cloudflare 시크릿 값의 형식이 맞지 않아 갱신 요청 버튼 없이 만듭니다 (공백이나 줄바꿈이 섞였는지 확인하세요)."
+            exit 0
+          fi
+          # 토큰은 명령줄 인자가 아니라 curl 설정(-K)으로 넘깁니다.
+          sub=$(curl -sS --max-time 20 -K <(printf 'header = "Authorization: Bearer %s"\n' "$CF_API_TOKEN") \
+            "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/subdomain" \
+            | jq -r 'if .success == true then (.result.subdomain // "") else "" end' 2>/dev/null) || sub=""
+          if ! printf '%s' "$sub" | grep -Eq '^[a-z0-9][a-z0-9-]{0,62}$'; then
+            echo "::warning::Cloudflare workers.dev 주소를 찾지 못해 갱신 요청 버튼 없이 만듭니다."
+            exit 0
+          fi
+          url="https://$WORKER_NAME.$sub.workers.dev"
+          if curl -sS --max-time 20 "$url/health" 2>/dev/null | jq -e '.ok == true and .configured == true' >/dev/null 2>&1; then
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "갱신 요청 버튼을 켭니다: $url"
+          else
+            echo "::warning::갱신 요청 중계($url)가 응답하지 않거나, 중계에 GitHub 토큰이 없거나 GitHub가 그 토큰을 거절해 버튼 없이 만듭니다."
+          fi
+
       - name: 정적 페이지 만들기
         env:
           NJT_SERVICE_KEY: ${{ secrets.NJT_SERVICE_KEY }}
+          NJT_REFRESH_URL: ${{ steps.relay.outputs.url }}
         run: node scripts/build-pages.js --raw .cache/data --out _site
 
       - name: 배포 산출물 올리기

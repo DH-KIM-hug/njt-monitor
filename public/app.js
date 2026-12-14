@@ -35,6 +35,7 @@ const state = {
   statusKey: '',
   pollTimer: null,
   olderOpen: {},
+  request: 'idle', // 갱신 요청 버튼: idle(누를 수 있음), sending(요청 중), paused(잠시 쉼)
 };
 
 const $ = (id) => document.getElementById(id);
@@ -579,6 +580,14 @@ function renderHeader() {
   ] : []));
   $('refresh-btn').hidden = IS_STATIC;
   $('shutdown-btn').hidden = IS_STATIC;
+  // 갱신 요청 버튼은 비활성일 때도 포커스를 잃지 않도록 disabled 대신 aria-disabled 를 씁니다.
+  // 브라우저에 남은 이전 index.html 에는 이 버튼이 없을 수 있어, 없으면 건너뜁니다.
+  const request = $('request-btn');
+  if (request) {
+    request.hidden = !REQUEST_ENDPOINT;
+    request.setAttribute('aria-disabled', state.request === 'idle' ? 'false' : 'true');
+    request.textContent = state.request === 'sending' ? '요청 중' : '갱신 요청';
+  }
   const refresh = $('refresh-btn');
   refresh.disabled = state.running;
   refresh.textContent = state.running ? '수집 중' : '새로고침';
@@ -607,7 +616,7 @@ async function getJson(url) {
   return res.json();
 }
 
-/** 자료 파일 하나가 실패해도 나머지는 불러옵니다. 실패한 탭은 이전에 보던 자료를 그대로 둡니다. */
+/** 자료 파일 하나가 실패해도 나머지는 불러옵니다. 실패한 탭은 이전에 보던 자료를 그대로 둡니다. 실패한 파일 수를 돌려줍니다. */
 async function loadDatasets() {
   const results = await Promise.all(TABS.map(async (tab) => {
     const url = IS_STATIC ? `data/${tab}.json` : `/api/data/${tab}`;
@@ -623,6 +632,7 @@ async function loadDatasets() {
     else failures += 1;
   }
   if (failures > 0) setGlobal(`자료 ${failures}개를 불러오지 못했습니다. 이전에 보던 자료를 그대로 표시합니다.`);
+  return failures;
 }
 
 function statusKey(status) {
@@ -645,19 +655,21 @@ async function loadAll() {
       state.status = await getJson('/api/status');
       state.keywords = await getJson('/api/keywords');
     }
-    await loadDatasets();
+    const failures = await loadDatasets();
     state.running = Boolean(state.status && state.status.running);
-    state.statusKey = statusKey(state.status);
+    // 불러오지 못한 자료가 있으면 확인 표시를 비워 둡니다. 정적 페이지는 다음 확인에서 다시 가져옵니다.
+    state.statusKey = failures === 0 ? statusKey(state.status) : '';
     if (!IS_STATIC && state.meta && !state.meta.keyConfigured) {
       setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다.');
     }
     if (!IS_STATIC && state.running) startPolling();
-    if (IS_STATIC) startStaticWatch();
   } catch {
     setGlobal(IS_STATIC
       ? '자료를 불러오지 못했습니다. 잠시 후 다시 열어 보세요.'
       : '프로그램 서버에 연결할 수 없습니다. 프로그램이 실행 중인지 확인하세요.');
   }
+  // 정적 페이지는 처음 불러오기에 실패해도 새 자료 확인을 시작합니다. 다음 확인에서 자료가 오면 화면에 반영합니다.
+  if (IS_STATIC) startStaticWatch();
   renderKeywords();
   render();
   $('panel').removeAttribute('aria-busy');
@@ -711,17 +723,40 @@ async function checkStaticUpdate() {
     if (!status) return;
     const key = statusKey(status);
     if (key === state.statusKey) return;
-    state.statusKey = key;
-    state.status = status;
     const meta = await getJson('version.json');
     if (meta) state.meta = meta;
-    await loadDatasets();
+    const keywordsFailed = await reloadKeywords();
+    const failures = await loadDatasets();
+    state.status = status;
     renderHeader();
     keepFocus(() => render());
-    setGlobal(`새 자료를 반영했습니다. (확인 시각 ${fmtDateTime(new Date().toISOString())})`);
+    // 못 가져온 파일이 있으면 확인 표시를 그대로 두어, 다음 확인에서 다시 가져옵니다.
+    if (failures > 0) return; // 실패 안내는 loadDatasets 가 띄운 것을 그대로 둡니다.
+    const checked = `확인 시각 ${fmtDateTime(new Date().toISOString())}`;
+    if (keywordsFailed) {
+      setGlobal(`새 자료를 반영했습니다. 키워드 설정은 불러오지 못해 잠시 뒤 다시 가져옵니다. (${checked})`);
+      return;
+    }
+    state.statusKey = key;
+    setGlobal(`새 자료를 반영했습니다. (${checked})`);
   } catch {
     // 일시적인 네트워크 오류는 다음 주기에 다시 확인합니다.
   }
+}
+
+/** 키워드 설정을 다시 가져옵니다 (수집에 쓴 키워드가 바뀌었을 수 있습니다). 실패하면 이전 설정을 그대로 두고 true 를 돌려줍니다. */
+async function reloadKeywords() {
+  let keywords;
+  try {
+    keywords = await getJson('data/keywords.json');
+  } catch {
+    return true;
+  }
+  if (keywords && JSON.stringify(keywords) !== JSON.stringify(state.keywords)) {
+    state.keywords = keywords;
+    renderKeywords();
+  }
+  return false;
 }
 
 function startPolling() {
@@ -774,6 +809,75 @@ async function shutdown() {
   $('refresh-btn').disabled = true;
   $('shutdown-btn').disabled = true;
   setGlobal('프로그램이 종료되었습니다. 이 창을 닫아도 됩니다.');
+}
+
+/* 정적 페이지의 갱신 요청: 누구나 누를 수 있고, 중계(Cloudflare Worker)가 GitHub Actions 실행을 요청합니다.
+   중계는 진행 중인 실행, 30분 안의 실행, 하루 횟수를 확인하고 결과를 알려 줍니다 (worker/refresh.mjs). */
+const REQUEST_ENDPOINT = (() => {
+  if (!IS_STATIC) return null;
+  const base = safeUrl(document.documentElement.getAttribute('data-refresh-url'));
+  return base ? new URL('/refresh', base).href : null;
+})();
+// 연달아 누르지 않도록 응답 뒤 잠시 쉽니다. 화면 시험에서는 data-request-pause-ms 로 줄입니다.
+const REQUEST_PAUSE_MS = Number(document.documentElement.getAttribute('data-request-pause-ms')) || 30 * 1000;
+const REQUEST_FAILED = '갱신을 요청하지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+
+/** 중계 응답을 안내 문장으로 바꿉니다. 응답의 숫자는 정수일 때만 씁니다. */
+function requestMessage(httpStatus, body) {
+  const kind = body && typeof body.status === 'string' ? body.status : '';
+  const int = (value) => (Number.isInteger(value) && value >= 0 ? value : null);
+  if (httpStatus === 202 && kind === 'requested') {
+    return '갱신을 요청했습니다. 수집과 배포에 10~15분쯤 걸리고, 끝나면 이 화면에 자동으로 반영됩니다.';
+  }
+  if (kind === 'busy') return '지금 갱신이 진행 중입니다. 끝나면 이 화면에 자동으로 반영됩니다.';
+  if (kind === 'recent') {
+    const ago = int(body.minutesAgo);
+    const wait = int(body.retryAfterMinutes);
+    const when = ago === null ? '조금 전에' : ago === 0 ? '방금' : `${ago}분 전에`;
+    return `${when} 갱신을 실행했습니다. ${wait ? `${wait}분 뒤에` : '잠시 뒤'} 다시 요청할 수 있습니다.`;
+  }
+  if (kind === 'limit') {
+    const limit = int(body.limit);
+    const times = limit ? `(${limit}회)` : '';
+    if (body.scope === 'button') {
+      return `오늘 버튼으로 요청할 수 있는 갱신${times}을 모두 썼습니다. 정기 갱신은 그대로 진행되고, 내일 다시 요청할 수 있습니다.`;
+    }
+    return `오늘 갱신 횟수${times}를 모두 썼습니다. 내일 다시 요청할 수 있습니다.`;
+  }
+  return REQUEST_FAILED;
+}
+
+async function requestRefresh() {
+  if (!REQUEST_ENDPOINT || state.request !== 'idle') return;
+  state.request = 'sending';
+  renderHeader();
+  let message = REQUEST_FAILED;
+  try {
+    const res = await fetch(REQUEST_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    message = requestMessage(res.status, body);
+  } catch {
+    // 연결 실패: 기본 안내를 씁니다.
+  }
+  setGlobal(message);
+  state.request = 'paused';
+  renderHeader();
+  setTimeout(() => {
+    state.request = 'idle';
+    renderHeader();
+  }, REQUEST_PAUSE_MS);
 }
 
 /* ───────── 움직임: 사용자가 누른 동작에서만 짧게. 움직임 줄이기 설정이면 없이 ───────── */
@@ -910,6 +1014,8 @@ function bindEvents() {
   });
   $('list').addEventListener('click', onListClick);
   $('company').addEventListener('click', onListClick);
+  const request = $('request-btn');
+  if (request) request.addEventListener('click', requestRefresh);
   $('refresh-btn').addEventListener('click', refresh);
   $('shutdown-btn').addEventListener('click', shutdown);
 }
