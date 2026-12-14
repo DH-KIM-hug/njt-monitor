@@ -56,10 +56,17 @@ function buildStaticCopy(dir) {
   shiftFile(path.join(dir, 'version.json'));
 }
 
-function serve(dir) {
+/** 정적 파일 서버. failOnce 에 적은 경로는 처음 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내). */
+function serve(dir, { failOnce = [] } = {}) {
+  const pending = new Set(failOnce);
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      if (pending.delete(urlPath)) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
       const file = path.join(dir, urlPath === '/' ? 'index.html' : urlPath);
       if (!file.startsWith(dir) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
         res.writeHead(404);
@@ -109,6 +116,86 @@ test('정적 화면: 열려 있는 동안 새 자료가 나오면 새로고침 �
       { timeout: 15000 },
     );
     assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '목록이 그대로 유지되어야 함');
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 처음 불러오기에 실패해도 새 자료 확인을 시작해, 다음 확인에서 목록과 키워드를 채운다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-recover-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
+    .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
+  // 첫 version.json 요청만 실패합니다. 다음 확인부터는 정상입니다.
+  const server = await serve(dir, { failOnce: ['/version.json'] });
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForFunction(() => document.getElementById('global-status').textContent.includes('자료를 불러오지 못했습니다'));
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 0);
+
+    await page.waitForFunction(
+      () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
+      null,
+      { timeout: 15000 },
+    );
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '다음 확인에서 목록을 채워야 함');
+    assert.equal((await page.textContent('#keyword-view')).includes('불러오지 못했습니다'), false, '키워드 설정도 다시 가져와야 함');
+    assert.match(await page.textContent('#version-line'), /버전/);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 브라우저에 남은 이전 index.html(갱신 요청 버튼 없음)과 새 app.js 를 함께 받아도 오류 없이 동작한다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-oldpage-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  const html = fs.readFileSync(indexPath, 'utf8');
+  const withoutButton = html.replace(/\s*<button[^>]*id="request-btn"[^>]*>[^<]*<\/button>/, '');
+  assert.notEqual(withoutButton, html, '시험용 페이지에서 버튼을 빼야 함');
+  fs.writeFileSync(indexPath, withoutButton, 'utf8');
+  const server = await serve(dir);
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    // 목록이 나왔다면 버튼 연결(bindEvents) 뒤의 첫 불러오기까지 멈추지 않은 것입니다. 탭도 눌러 확인합니다.
+    await page.click('#tab-bids');
+    await page.waitForFunction(() => document.getElementById('tab-bids').getAttribute('aria-selected') === 'true');
+    assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();
     server.close();
@@ -626,7 +713,8 @@ async function startRelay(allowedOrigin, scenario) {
       headers,
       body: ['GET', 'HEAD', 'OPTIONS'].includes(req.method) ? undefined : Buffer.concat(chunks),
     });
-    const response = await handle(request, { GH_TOKEN: 'test-token', ALLOWED_ORIGINS: allowedOrigin }, {
+    const env = { GH_TOKEN: 'test-token', ALLOWED_ORIGINS: allowedOrigin, BUTTON_DAILY_LIMIT: '4', DAILY_LIMIT: '10', COOLDOWN_MINUTES: '30' };
+    const response = await handle(request, env, {
       fetch: githubFetch,
       state: relay.state,
       log: () => {},
@@ -638,7 +726,7 @@ async function startRelay(allowedOrigin, scenario) {
   relay.server = server;
   relay.origin = `http://127.0.0.1:${server.address().port}`;
   relay.reset = () => {
-    relay.state = { lastRequestedAt: 0, inFlightSince: 0, cached: null };
+    relay.state = { lastRequestedAt: 0, inFlightSince: 0, cached: null, health: null };
   };
   relay.reset();
   return relay;
@@ -720,7 +808,7 @@ test('갱신 요청 버튼: 중계 주소가 있으면 보이고, 중계의 판�
     assert.equal(await press('분 뒤에 다시 요청할 수 있습니다.'), '10분 전에 갱신을 실행했습니다. 20분 뒤에 다시 요청할 수 있습니다.');
 
     // 4. 하루 한도: 버튼 실행 4번, 또는 main 실행 전체 10번
-    const doneRun = (title) => ({ head_branch: 'main', status: 'completed', conclusion: 'success', display_title: title, created_at: new Date(Date.now() - 1000).toISOString() });
+    const doneRun = (title) => ({ head_branch: 'main', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', display_title: title, created_at: new Date(Date.now() - 1000).toISOString() });
     relay.reset();
     scenario.runs = Array.from({ length: 4 }, () => doneRun('갱신 요청 버튼'));
     assert.equal(await press('오늘 버튼으로'), '오늘 버튼으로 요청할 수 있는 갱신(4회)을 모두 썼습니다. 정기 갱신은 그대로 진행되고, 내일 다시 요청할 수 있습니다.');

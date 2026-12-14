@@ -581,10 +581,13 @@ function renderHeader() {
   $('refresh-btn').hidden = IS_STATIC;
   $('shutdown-btn').hidden = IS_STATIC;
   // 갱신 요청 버튼은 비활성일 때도 포커스를 잃지 않도록 disabled 대신 aria-disabled 를 씁니다.
+  // 브라우저에 남은 이전 index.html 에는 이 버튼이 없을 수 있어, 없으면 건너뜁니다.
   const request = $('request-btn');
-  request.hidden = !REQUEST_ENDPOINT;
-  request.setAttribute('aria-disabled', state.request === 'idle' ? 'false' : 'true');
-  request.textContent = state.request === 'sending' ? '요청 중' : '갱신 요청';
+  if (request) {
+    request.hidden = !REQUEST_ENDPOINT;
+    request.setAttribute('aria-disabled', state.request === 'idle' ? 'false' : 'true');
+    request.textContent = state.request === 'sending' ? '요청 중' : '갱신 요청';
+  }
   const refresh = $('refresh-btn');
   refresh.disabled = state.running;
   refresh.textContent = state.running ? '수집 중' : '새로고침';
@@ -658,12 +661,13 @@ async function loadAll() {
       setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다.');
     }
     if (!IS_STATIC && state.running) startPolling();
-    if (IS_STATIC) startStaticWatch();
   } catch {
     setGlobal(IS_STATIC
       ? '자료를 불러오지 못했습니다. 잠시 후 다시 열어 보세요.'
       : '프로그램 서버에 연결할 수 없습니다. 프로그램이 실행 중인지 확인하세요.');
   }
+  // 정적 페이지는 처음 불러오기에 실패해도 새 자료 확인을 시작합니다. 다음 확인에서 자료가 오면 화면에 반영합니다.
+  if (IS_STATIC) startStaticWatch();
   renderKeywords();
   render();
   $('panel').removeAttribute('aria-busy');
@@ -717,11 +721,17 @@ async function checkStaticUpdate() {
     if (!status) return;
     const key = statusKey(status);
     if (key === state.statusKey) return;
-    state.statusKey = key;
-    state.status = status;
     const meta = await getJson('version.json');
     if (meta) state.meta = meta;
+    // 처음 불러오기에 실패해 키워드 설정이 없으면 함께 다시 가져옵니다.
+    if (!state.keywords) {
+      state.keywords = await getJson('data/keywords.json').catch(() => null);
+      renderKeywords();
+    }
     await loadDatasets();
+    // 모두 가져온 뒤에 확인 표시를 바꿉니다. 중간에 실패하면 다음 확인에서 다시 시도합니다.
+    state.status = status;
+    state.statusKey = key;
     renderHeader();
     keepFocus(() => render());
     setGlobal(`새 자료를 반영했습니다. (확인 시각 ${fmtDateTime(new Date().toISOString())})`);
@@ -985,7 +995,8 @@ function bindEvents() {
   });
   $('list').addEventListener('click', onListClick);
   $('company').addEventListener('click', onListClick);
-  $('request-btn').addEventListener('click', requestRefresh);
+  const request = $('request-btn');
+  if (request) request.addEventListener('click', requestRefresh);
   $('refresh-btn').addEventListener('click', refresh);
   $('shutdown-btn').addEventListener('click', shutdown);
 }

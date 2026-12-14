@@ -1,7 +1,9 @@
 name: 갱신 요청 중계 배포
 
 # 사이트의 "갱신 요청" 버튼이 쓰는 중계(worker/refresh.mjs)를 Cloudflare Workers에 올립니다.
-# 저장소 시크릿 세 개(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NJT_DISPATCH_TOKEN)가 있어야 올리고, 없으면 건너뜁니다.
+# 저장소 시크릿 세 개(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, NJT_DISPATCH_TOKEN)가 있어야 올립니다.
+# 시크릿이 없을 때 main 푸시는 알림만 남기고 건너뛰고, 직접 실행(Run workflow)은 실패(빨간색)로 끝나 무엇이 빠졌는지 보여 줍니다.
+# main 에서만 올립니다. 다른 브랜치에서 직접 실행하면 실패로 끝납니다.
 # 설정 방법: docs/REFRESH-BUTTON.md
 
 on:
@@ -46,11 +48,21 @@ jobs:
           CF_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.NJT_DISPATCH_TOKEN }}
         run: |
+          # 사이트가 쓰는 중계는 하나라서, main 이 아닌 브랜치의 코드는 올리지 않습니다.
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::중계는 main 브랜치에서만 올립니다. 실행할 브랜치로 main 을 고르세요."
+            exit 1
+          fi
           missing=""
           [ -n "$CF_API_TOKEN" ] || missing="$missing CLOUDFLARE_API_TOKEN"
           [ -n "$CF_ACCOUNT_ID" ] || missing="$missing CLOUDFLARE_ACCOUNT_ID"
           [ -n "$GH_DISPATCH_TOKEN" ] || missing="$missing NJT_DISPATCH_TOKEN"
           if [ -n "$missing" ]; then
+            if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+              # 직접 실행했는데 올리지 못했으면 초록색으로 끝내지 않습니다.
+              echo "::error::저장소 시크릿이 없어 중계를 올리지 못했습니다:$missing (설정 방법은 docs/REFRESH-BUTTON.md)"
+              exit 1
+            fi
             echo "::notice::저장소 시크릿이 없어 중계 배포를 건너뜁니다:$missing (설정 방법은 docs/REFRESH-BUTTON.md)"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -141,9 +153,13 @@ jobs:
             -H "Content-Type: application/json" --data '{"enabled":true}'
 
           # 5. 응답 확인. 새 주소는 퍼지는 데 1~2분 걸릴 수 있습니다.
+          # 중계의 /health 는 GitHub 토큰으로 이 저장소의 워크플로를 읽을 수 있을 때만 configured=true 입니다.
           url="https://$WORKER_NAME.$sub.workers.dev"
+          answered=""
           for attempt in $(seq 1 12); do
-            if curl -sS --max-time 15 "$url/health" 2>/dev/null | jq -e '.ok == true and .configured == true' >/dev/null 2>&1; then
+            health=$(curl -sS --max-time 15 "$url/health" 2>/dev/null) || health=""
+            if printf '%s' "$health" | jq -e '.ok == true' >/dev/null 2>&1; then answered=yes; fi
+            if printf '%s' "$health" | jq -e '.ok == true and .configured == true' >/dev/null 2>&1; then
               echo "중계 주소: $url"
               {
                 echo "### 갱신 요청 중계"
@@ -155,5 +171,9 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::중계가 2분 동안 응답하지 않았습니다: $url/health"
+          if [ -n "$answered" ]; then
+            echo "::error::중계는 응답하지만 GitHub 토큰(NJT_DISPATCH_TOKEN)으로 이 저장소의 워크플로를 읽지 못합니다. 토큰의 저장소 범위와 Actions 권한을 확인하세요: $url/health"
+          else
+            echo "::error::중계가 2분 동안 응답하지 않았습니다: $url/health"
+          fi
           exit 1
