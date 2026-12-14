@@ -58,17 +58,18 @@ function buildStaticCopy(dir) {
 
 /**
  * 정적 파일 서버.
- * failOnce: 이 경로들은 다음 요청 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내). Set 을 넘기면 시험 중에 경로를 더할 수 있습니다.
+ * failOnce: 이 경로들은 다음 요청 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내).
+ * failing: 이 Set 에 있는 경로는 503 으로 답합니다. 시험 중에 빼면 그때부터 정상으로 답합니다.
  * blocked: 이 Set 에 있는 경로는 404 로 답합니다. 시험 중에 빼면 그때부터 정상으로 답합니다.
  * counts: Map 을 넘기면 경로별 요청 수를 셉니다.
  */
-function serve(dir, { failOnce = [], blocked = new Set(), counts = null } = {}) {
-  const pending = failOnce instanceof Set ? failOnce : new Set(failOnce);
+function serve(dir, { failOnce = [], failing = new Set(), blocked = new Set(), counts = null } = {}) {
+  const pending = new Set(failOnce);
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
       if (counts) counts.set(urlPath, (counts.get(urlPath) || 0) + 1);
-      if (pending.delete(urlPath)) {
+      if (pending.delete(urlPath) || failing.has(urlPath)) {
         res.writeHead(503);
         res.end();
         return;
@@ -193,9 +194,9 @@ test('정적 화면: 새 자료 확인 중 못 가져온 파일은 다음 확인
   const indexPath = path.join(dir, 'index.html');
   fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
     .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
-  const failOnce = new Set();
+  const failing = new Set();
   const counts = new Map();
-  const server = await serve(dir, { failOnce, counts });
+  const server = await serve(dir, { failing, counts });
   const { port } = server.address();
   let browser = null;
   try {
@@ -213,28 +214,38 @@ test('정적 화면: 새 자료 확인 중 못 가져온 파일은 다음 확인
         .observe(target, { childList: true, characterData: true, subtree: true });
     });
 
-    // 예약 수집이 끝나 키워드 설정과 상태 파일이 바뀌었고, 사전규격 자료 파일은 다음 요청 한 번만 실패하는 상황
+    // 예약 수집이 끝나 키워드 설정과 상태 파일이 바뀌었고, 사전규격 자료 파일은 시험이 풀어 줄 때까지 실패하는 상황
     const keywordsPath = path.join(dir, 'data', 'keywords.json');
     const keywords = JSON.parse(fs.readFileSync(keywordsPath, 'utf8'));
     keywords.keywords = [...keywords.keywords, '새키워드시험'];
     fs.writeFileSync(keywordsPath, JSON.stringify(keywords), 'utf8');
-    failOnce.add('/data/prespecs.json');
+    failing.add('/data/prespecs.json');
     const before = counts.get('/data/prespecs.json') || 0;
     const statusPath = path.join(dir, 'data', 'status.json');
     const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
     status.updatedAt = new Date(Date.now() + 1000).toISOString();
     fs.writeFileSync(statusPath, JSON.stringify(status), 'utf8');
 
+    // 실패하는 동안 확인할 때마다 다시 가져와야 하고, 반영했다고 하면 안 됩니다.
+    const retried = async () => {
+      for (let waited = 0; waited < 15000; waited += 50) {
+        if ((counts.get('/data/prespecs.json') || 0) - before >= 2) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    };
+    assert.ok(await retried(), '실패한 파일을 다음 확인에서 다시 가져와야 함');
+    const whileFailing = await page.evaluate(() => window.__messages);
+    assert.ok(whileFailing.some((m) => m.includes('자료 1개를 불러오지 못했습니다')), `실패 안내가 보여야 함: ${JSON.stringify(whileFailing)}`);
+    assert.equal(whileFailing.some((m) => m.includes('새 자료를 반영했습니다')), false, `실패하는 동안 반영했다고 하지 않음: ${JSON.stringify(whileFailing)}`);
+
+    // 파일이 다시 나오면 다음 확인에서 반영합니다.
+    failing.delete('/data/prespecs.json');
     await page.waitForFunction(
       () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
       null,
       { timeout: 15000 },
     );
-    const messages = await page.evaluate(() => window.__messages);
-    const failedAt = messages.findIndex((m) => m.includes('자료 1개를 불러오지 못했습니다'));
-    assert.ok(failedAt >= 0, `실패 안내가 먼저 보여야 함: ${JSON.stringify(messages)}`);
-    assert.equal(messages.slice(0, failedAt).some((m) => m.includes('새 자료를 반영했습니다')), false, '실패한 확인에서 반영했다고 하지 않음');
-    assert.ok((counts.get('/data/prespecs.json') || 0) - before >= 2, '실패한 파일을 다음 확인에서 다시 가져와야 함');
     assert.equal(await page.locator('#list tbody tr.item-row').count(), 2);
     assert.match(await page.textContent('#keyword-view'), /새키워드시험/, '바뀐 키워드 설정을 반영해야 함');
     assert.deepEqual(pageErrors, []);
