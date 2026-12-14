@@ -616,7 +616,7 @@ async function getJson(url) {
   return res.json();
 }
 
-/** 자료 파일 하나가 실패해도 나머지는 불러옵니다. 실패한 탭은 이전에 보던 자료를 그대로 둡니다. */
+/** 자료 파일 하나가 실패해도 나머지는 불러옵니다. 실패한 탭은 이전에 보던 자료를 그대로 둡니다. 실패한 파일 수를 돌려줍니다. */
 async function loadDatasets() {
   const results = await Promise.all(TABS.map(async (tab) => {
     const url = IS_STATIC ? `data/${tab}.json` : `/api/data/${tab}`;
@@ -632,6 +632,7 @@ async function loadDatasets() {
     else failures += 1;
   }
   if (failures > 0) setGlobal(`자료 ${failures}개를 불러오지 못했습니다. 이전에 보던 자료를 그대로 표시합니다.`);
+  return failures;
 }
 
 function statusKey(status) {
@@ -654,9 +655,10 @@ async function loadAll() {
       state.status = await getJson('/api/status');
       state.keywords = await getJson('/api/keywords');
     }
-    await loadDatasets();
+    const failures = await loadDatasets();
     state.running = Boolean(state.status && state.status.running);
-    state.statusKey = statusKey(state.status);
+    // 불러오지 못한 자료가 있으면 확인 표시를 비워 둡니다. 정적 페이지는 다음 확인에서 다시 가져옵니다.
+    state.statusKey = failures === 0 ? statusKey(state.status) : '';
     if (!IS_STATIC && state.meta && !state.meta.keyConfigured) {
       setGlobal('인증키가 설정되지 않아 자동 수집을 할 수 없습니다.');
     }
@@ -723,21 +725,38 @@ async function checkStaticUpdate() {
     if (key === state.statusKey) return;
     const meta = await getJson('version.json');
     if (meta) state.meta = meta;
-    // 처음 불러오기에 실패해 키워드 설정이 없으면 함께 다시 가져옵니다.
-    if (!state.keywords) {
-      state.keywords = await getJson('data/keywords.json').catch(() => null);
-      renderKeywords();
-    }
-    await loadDatasets();
-    // 모두 가져온 뒤에 확인 표시를 바꿉니다. 중간에 실패하면 다음 확인에서 다시 시도합니다.
+    const keywordsFailed = await reloadKeywords();
+    const failures = await loadDatasets();
     state.status = status;
-    state.statusKey = key;
     renderHeader();
     keepFocus(() => render());
-    setGlobal(`새 자료를 반영했습니다. (확인 시각 ${fmtDateTime(new Date().toISOString())})`);
+    // 못 가져온 파일이 있으면 확인 표시를 그대로 두어, 다음 확인에서 다시 가져옵니다.
+    if (failures > 0) return; // 실패 안내는 loadDatasets 가 띄운 것을 그대로 둡니다.
+    const checked = `확인 시각 ${fmtDateTime(new Date().toISOString())}`;
+    if (keywordsFailed) {
+      setGlobal(`새 자료를 반영했습니다. 키워드 설정은 불러오지 못해 잠시 뒤 다시 가져옵니다. (${checked})`);
+      return;
+    }
+    state.statusKey = key;
+    setGlobal(`새 자료를 반영했습니다. (${checked})`);
   } catch {
     // 일시적인 네트워크 오류는 다음 주기에 다시 확인합니다.
   }
+}
+
+/** 키워드 설정을 다시 가져옵니다 (수집에 쓴 키워드가 바뀌었을 수 있습니다). 실패하면 이전 설정을 그대로 두고 true 를 돌려줍니다. */
+async function reloadKeywords() {
+  let keywords;
+  try {
+    keywords = await getJson('data/keywords.json');
+  } catch {
+    return true;
+  }
+  if (keywords && JSON.stringify(keywords) !== JSON.stringify(state.keywords)) {
+    state.keywords = keywords;
+    renderKeywords();
+  }
+  return false;
 }
 
 function startPolling() {

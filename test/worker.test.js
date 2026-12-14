@@ -35,7 +35,7 @@ const buttonRun = (id, createdAt, options = {}) => run(id, createdAt, { ...optio
 /** GitHub API 흉내. 실행 목록, 실행 요청, 워크플로 조회 응답을 정하고, 받은 요청을 기록합니다. */
 function fakeGitHub({
   runs = [], totalCount, listStatus = 200, listHeaders = {}, dispatchStatus = 204, dispatchHeaders = {},
-  workflowStatus = 200, workflowHeaders = {}, listThrows = false, dispatchThrows = false, workflowThrows = false,
+  workflowStatus = 200, workflowHeaders = {}, workflowBody = null, listThrows = false, dispatchThrows = false, workflowThrows = false,
 } = {}) {
   const calls = [];
   const fetch = async (url, init = {}) => {
@@ -52,7 +52,8 @@ function fakeGitHub({
     }
     if (call.method === 'GET' && call.url === API) {
       if (workflowThrows) throw new Error(`connect failed ${TOKEN}`);
-      return new Response(workflowStatus === 200 ? '{"id":1,"state":"active"}' : '{"message":"Bad credentials"}', { status: workflowStatus, headers: workflowHeaders });
+      const body = workflowBody ?? (workflowStatus === 200 ? '{"id":1,"state":"active"}' : '{"message":"Bad credentials"}');
+      return new Response(body, { status: workflowStatus, headers: workflowHeaders });
     }
     return new Response('{}', { status: 404 });
   };
@@ -108,16 +109,33 @@ test('중계: /health 는 토큰이 있고 GitHub가 그 토큰을 거절하지 
   await call(healthRequest(), { github: good, state: ok.state, now: NOW + 10 * MINUTE + 1000 });
   assert.equal(good.calls.length, 2);
 
-  // 폐기했거나 만료된 토큰(401), 권한 없음(403), 저장소를 볼 수 없음(404): 버튼을 끕니다.
+  // 폐기했거나 만료된 토큰(401), 권한 없음(403), 저장소나 워크플로를 찾을 수 없음(404): 버튼을 끄고 10분 동안 기억합니다.
   for (const status of [401, 403, 404]) {
-    const out = await call(healthRequest(), { github: fakeGitHub({ workflowStatus: status }) });
+    const github = fakeGitHub({ workflowStatus: status });
+    const out = await call(healthRequest(), { github });
     assert.deepEqual(out.body, { ok: true, configured: false }, String(status));
+    const held = await call(healthRequest(), { github, state: out.state, now: NOW + 9 * MINUTE });
+    assert.deepEqual(held.body, { ok: true, configured: false });
+    assert.equal(github.calls.length, 1, `${status}: 10분 동안은 다시 묻지 않음`);
+    await call(healthRequest(), { github, state: out.state, now: NOW + 10 * MINUTE + 1000 });
+    assert.equal(github.calls.length, 2);
   }
-  // 알 수 없을 때(서버 오류, 호출 한도, 연결 오류)는 잠깐의 문제로 버튼을 숨기지 않습니다. 1분 뒤 다시 확인합니다.
-  for (const options of [{ workflowStatus: 500 }, { workflowStatus: 403, workflowHeaders: { 'x-ratelimit-remaining': '0' } }, { workflowStatus: 429 }, { workflowThrows: true }]) {
+  // 알 수 없을 때(서버 오류, 호출 한도, 연결 오류)는 잠깐의 문제로 버튼을 숨기지 않습니다. 1분 동안 기억하고 그 뒤 다시 확인합니다.
+  // 2차 호출 한도는 한도 헤더 없이 403 과 본문의 message 로만 올 수 있습니다.
+  const secondary = '{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}';
+  for (const options of [
+    { workflowStatus: 500 },
+    { workflowStatus: 403, workflowHeaders: { 'x-ratelimit-remaining': '0' } },
+    { workflowStatus: 403, workflowHeaders: { 'x-ratelimit-remaining': '4321' }, workflowBody: secondary },
+    { workflowStatus: 429 },
+    { workflowThrows: true },
+  ]) {
     const github = fakeGitHub(options);
     const out = await call(healthRequest(), { github });
     assert.deepEqual(out.body, { ok: true, configured: true }, JSON.stringify(options));
+    assert.equal(out.text.includes('secondary'), false, 'GitHub 응답 본문을 돌려주지 않음');
+    await call(healthRequest(), { github, state: out.state, now: NOW + 59 * 1000 });
+    assert.equal(github.calls.length, 1, `${JSON.stringify(options)}: 1분 동안은 다시 묻지 않음`);
     await call(healthRequest(), { github, state: out.state, now: NOW + MINUTE + 1000 });
     assert.equal(github.calls.length, 2);
   }
@@ -321,6 +339,9 @@ test('중계: 실행을 요청한 뒤 90초 동안은 GitHub를 부르지 않고
   assert.equal(second.res.status, 409);
   assert.deepEqual(second.logs, ['요청하지 않음: 진행 중인 실행이 있음']);
   assert.equal(github.calls.length, 2, '두 번째 요청은 GitHub를 부르지 않음');
+  const edge = await call(refreshRequest(), { github, state: first.state, now: NOW + 89 * 1000 });
+  assert.equal(edge.res.status, 409);
+  assert.equal(github.calls.length, 2, '89초에도 GitHub를 부르지 않음');
   // 90초 뒤에도 목록에 실행이 없으면(늦게 나타남) 최근 실행으로 답하고 다시 요청하지 않습니다.
   const third = await call(refreshRequest(), { github, state: second.state, now: NOW + 91 * 1000 });
   assert.deepEqual(third.body, { status: 'recent', minutesAgo: 1, retryAfterMinutes: 29 });
@@ -389,9 +410,29 @@ test('중계: 요청한 실행이 아직 목록에 없어도 요청한 시각의
   const matched = await call(refreshRequest(), { github: fakeGitHub({ runs: listed }), state: { lastRequestedAt: NOW - 10 * MINUTE - 20 * 1000 } });
   assert.deepEqual(matched.body, { status: 'recent', minutesAgo: 10, retryAfterMinutes: 20 });
 
-  // 대기 시간이 지난 요청은 따로 세지 않습니다.
-  const old = fakeGitHub();
+  // 대기 시간이 지난 요청은 따로 세지 않습니다. 버튼 3번에 40분 전 요청까지 세면 4번이 되어 한도에 걸립니다.
+  const old = fakeGitHub({ runs: three });
   assert.equal((await call(refreshRequest(), { github: old, state: { lastRequestedAt: NOW - 40 * MINUTE } })).res.status, 202);
+});
+
+test('중계: 목록에 없는 요청 때문에 걸린 하루 한도는, 그 요청을 더 세지 않게 되는 때(대기 시간 끝)까지만 기억한다', async () => {
+  const three = [1, 2, 3].map((h) => buttonRun(100 + h, kst(h)));
+  // 실행 요청이 서버 오류(502)로 끝났고, 실제로는 실행이 생기지 않았습니다. 결과를 모르므로 요청한 것으로 셉니다.
+  const github = fakeGitHub({ runs: three, dispatchStatus: 502 });
+  const failed = await call(refreshRequest(), { github });
+  assert.equal(failed.res.status, 502);
+  // 버튼 3번 + 목록에 없는 요청 1번 = 4번: 하루 한도
+  const limited = await call(refreshRequest(), { github, state: failed.state, now: NOW + 2 * MINUTE });
+  assert.deepEqual(limited.body, { status: 'limit', scope: 'button', limit: 4 });
+  const calls = github.calls.length;
+  // 그 요청의 대기 시간(30분)이 끝나기 전에는 기억한 판단으로 답합니다.
+  const held = await call(refreshRequest(), { github, state: limited.state, now: NOW + 29 * MINUTE });
+  assert.deepEqual(held.body, { status: 'limit', scope: 'button', limit: 4 });
+  assert.equal(github.calls.length, calls);
+  // 대기 시간이 끝나면 다시 확인하고, 목록에 없는 그 요청은 더 세지 않으므로 요청합니다 (자정이나 1시간까지 기다리지 않음).
+  const later = fakeGitHub({ runs: three });
+  const after = await call(refreshRequest(), { github: later, state: limited.state, now: NOW + 30 * MINUTE + 1000 });
+  assert.equal(after.res.status, 202);
 });
 
 test('중계: GitHub 오류는 502 error 로 알리고, 응답과 기록에 토큰과 GitHub 본문을 넣지 않는다', async () => {

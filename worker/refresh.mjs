@@ -115,15 +115,17 @@ export function decide(runs, nowMs, cfg, lastRequestedAt = 0) {
   const known = main
     .map((run) => ({ at: Date.parse(run.created_at), button: isButtonRun(run), counted: run.conclusion !== 'cancelled' }))
     .filter((run) => Number.isFinite(run.at));
+  // 목록에 없는 요청은 대기 시간 동안만 셉니다. 그 요청 때문에 한도에 걸렸다면 changesAt 에 판단이 바뀔 수 있습니다.
+  let changesAt = null;
   if (lastRequestedAt && nowMs - lastRequestedAt < cooldownMs
     && !known.some((run) => run.button && Math.abs(run.at - lastRequestedAt) < LIST_MATCH_MS)) {
     known.push({ at: lastRequestedAt, button: true, counted: true });
+    changesAt = lastRequestedAt + cooldownMs;
   }
+  const limit = (scope, n) => (changesAt ? { status: 'limit', scope, limit: n, changesAt } : { status: 'limit', scope, limit: n });
   const today = known.filter((run) => run.counted && run.at >= kstDayStart(nowMs));
-  if (today.filter((run) => run.button).length >= cfg.buttonDailyLimit) {
-    return { status: 'limit', scope: 'button', limit: cfg.buttonDailyLimit };
-  }
-  if (today.length >= cfg.dailyLimit) return { status: 'limit', scope: 'all', limit: cfg.dailyLimit };
+  if (today.filter((run) => run.button).length >= cfg.buttonDailyLimit) return limit('button', cfg.buttonDailyLimit);
+  if (today.length >= cfg.dailyLimit) return limit('all', cfg.dailyLimit);
   const latest = known.length ? Math.max(...known.map((run) => run.at)) : null;
   if (latest !== null && nowMs - latest < cooldownMs) return { status: 'recent', latestMs: latest };
   return { status: 'ok' };
@@ -135,7 +137,9 @@ function verdictTtl(verdict, nowMs, cfg) {
   if (verdict.status === 'recent') {
     return clamp(verdict.latestMs + cfg.cooldownMinutes * MINUTE_MS - nowMs, 1000, RECENT_TTL_MAX_MS);
   }
-  return clamp(kstDayStart(nowMs) + DAY_MS - nowMs, 1000, LIMIT_TTL_MAX_MS);
+  // 하루 한도: 한국시간 자정까지. 목록에 없는 요청을 세서 걸렸다면 그 요청을 더 세지 않게 되는 때까지. 길어도 1시간.
+  const until = Math.min(kstDayStart(nowMs) + DAY_MS, verdict.changesAt || Infinity);
+  return clamp(until - nowMs, 1000, LIMIT_TTL_MAX_MS);
 }
 
 /** 기록에 남길 짧은 이유 */
@@ -164,6 +168,19 @@ function timeoutSignal(ms) {
 function rateLimited(res) {
   return res.status === 429
     || (res.status === 403 && (res.headers.get('x-ratelimit-remaining') === '0' || res.headers.get('retry-after') !== null));
+}
+
+/**
+ * 한도 헤더 없이 오는 2차 호출 한도 응답(403)은 본문의 message 로만 알아볼 수 있습니다 (/health 용).
+ * 본문은 이 확인에만 쓰고 기록하거나 돌려주지 않습니다.
+ */
+async function mentionsRateLimit(res) {
+  if (res.status !== 403) return false;
+  try {
+    return /rate limit|abuse/i.test(await res.text());
+  } catch {
+    return false;
+  }
 }
 
 /** GitHub 오류 응답 뒤 다시 부르기까지 기다릴 시간 */
@@ -228,8 +245,10 @@ async function dispatch(cfg, token, nowMs, fetchImpl) {
 }
 
 /**
- * GitHub 토큰을 쓸 수 있는지 확인합니다 (/health 용). 결과는 잠시 기억합니다.
- * GitHub가 토큰을 거절하면(401, 403, 404) false. 연결 오류나 호출 한도처럼 알 수 없을 때는 true 로 두어, 잠깐의 오류로 버튼을 숨기지 않습니다.
+ * GitHub가 중계의 토큰을 거절하지 않는지 확인합니다 (/health 용). 결과는 잠시 기억합니다.
+ * 토큰이 없거나, GitHub가 거절하면(401, 404, 호출 한도가 아닌 403) false. 연결 오류, 서버 오류, 호출 한도처럼
+ * 알 수 없을 때는 true 로 두어, 잠깐의 오류로 버튼을 숨기지 않습니다.
+ * 공개 저장소는 이 읽기를 토큰 권한과 상관없이 허용하므로, 실행 요청 권한까지는 확인하지 못합니다 (그 권한은 중계를 올릴 때 확인합니다).
  */
 async function tokenUsable(env, state, nowMs, fetchImpl) {
   if (!env.GH_TOKEN) return false;
@@ -249,7 +268,7 @@ async function tokenUsable(env, state, nowMs, fetchImpl) {
     });
     if (res.ok) {
       ttl = HEALTH_TTL_MS;
-    } else if ([401, 403, 404].includes(res.status) && !rateLimited(res)) {
+    } else if ([401, 403, 404].includes(res.status) && !rateLimited(res) && !(await mentionsRateLimit(res))) {
       ok = false;
       ttl = HEALTH_TTL_MS;
     }

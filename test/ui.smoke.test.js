@@ -56,14 +56,25 @@ function buildStaticCopy(dir) {
   shiftFile(path.join(dir, 'version.json'));
 }
 
-/** 정적 파일 서버. failOnce 에 적은 경로는 처음 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내). */
-function serve(dir, { failOnce = [] } = {}) {
-  const pending = new Set(failOnce);
+/**
+ * 정적 파일 서버.
+ * failOnce: 이 경로들은 다음 요청 한 번만 503 으로 답합니다 (일시적인 배포 오류 흉내). Set 을 넘기면 시험 중에 경로를 더할 수 있습니다.
+ * blocked: 이 Set 에 있는 경로는 404 로 답합니다. 시험 중에 빼면 그때부터 정상으로 답합니다.
+ * counts: Map 을 넘기면 경로별 요청 수를 셉니다.
+ */
+function serve(dir, { failOnce = [], blocked = new Set(), counts = null } = {}) {
+  const pending = failOnce instanceof Set ? failOnce : new Set(failOnce);
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       const urlPath = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+      if (counts) counts.set(urlPath, (counts.get(urlPath) || 0) + 1);
       if (pending.delete(urlPath)) {
         res.writeHead(503);
+        res.end();
+        return;
+      }
+      if (blocked.has(urlPath)) {
+        res.writeHead(404);
         res.end();
         return;
       }
@@ -137,8 +148,9 @@ test('정적 화면: 처음 불러오기에 실패해도 새 자료 확인을 �
   const indexPath = path.join(dir, 'index.html');
   fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
     .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
-  // 첫 version.json 요청만 실패합니다. 다음 확인부터는 정상입니다.
-  const server = await serve(dir, { failOnce: ['/version.json'] });
+  // 첫 version.json 요청만 실패합니다. 상태 파일은 시험이 풀어 줄 때까지 막아 두어, 실패한 화면을 확인할 시간을 둡니다.
+  const blocked = new Set(['/data/status.json']);
+  const server = await serve(dir, { failOnce: ['/version.json'], blocked });
   const { port } = server.address();
   let browser = null;
   try {
@@ -150,6 +162,7 @@ test('정적 화면: 처음 불러오기에 실패해도 새 자료 확인을 �
     await page.waitForFunction(() => document.getElementById('global-status').textContent.includes('자료를 불러오지 못했습니다'));
     assert.equal(await page.locator('#list tbody tr.item-row').count(), 0);
 
+    blocked.delete('/data/status.json');
     await page.waitForFunction(
       () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
       null,
@@ -158,6 +171,72 @@ test('정적 화면: 처음 불러오기에 실패해도 새 자료 확인을 �
     assert.equal(await page.locator('#list tbody tr.item-row').count(), 2, '다음 확인에서 목록을 채워야 함');
     assert.equal((await page.textContent('#keyword-view')).includes('불러오지 못했습니다'), false, '키워드 설정도 다시 가져와야 함');
     assert.match(await page.textContent('#version-line'), /버전/);
+    assert.deepEqual(pageErrors, []);
+  } finally {
+    if (browser) await browser.close();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('정적 화면: 새 자료 확인 중 못 가져온 파일은 다음 확인에서 다시 가져오고, 바뀐 키워드 설정도 반영한다', async (t) => {
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch {
+    t.skip('playwright 를 찾을 수 없어 화면 확인을 건너뜁니다.');
+    return;
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'njt-ui-retry-'));
+  buildStaticCopy(dir);
+  const indexPath = path.join(dir, 'index.html');
+  fs.writeFileSync(indexPath, fs.readFileSync(indexPath, 'utf8')
+    .replace('data-mode="static"', 'data-mode="static" data-refresh-ms="1000"'), 'utf8');
+  const failOnce = new Set();
+  const counts = new Map();
+  const server = await serve(dir, { failOnce, counts });
+  const { port } = server.address();
+  let browser = null;
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    const pageErrors = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+    await page.goto(`http://127.0.0.1:${port}/`);
+    await page.waitForSelector('#list tbody tr.item-row');
+    // 안내 문구가 바뀌는 순서를 기록합니다.
+    await page.evaluate(() => {
+      const target = document.getElementById('global-status');
+      window.__messages = [];
+      new MutationObserver(() => window.__messages.push(target.textContent))
+        .observe(target, { childList: true, characterData: true, subtree: true });
+    });
+
+    // 예약 수집이 끝나 키워드 설정과 상태 파일이 바뀌었고, 사전규격 자료 파일은 다음 요청 한 번만 실패하는 상황
+    const keywordsPath = path.join(dir, 'data', 'keywords.json');
+    const keywords = JSON.parse(fs.readFileSync(keywordsPath, 'utf8'));
+    keywords.keywords = [...keywords.keywords, '새키워드시험'];
+    fs.writeFileSync(keywordsPath, JSON.stringify(keywords), 'utf8');
+    failOnce.add('/data/prespecs.json');
+    const before = counts.get('/data/prespecs.json') || 0;
+    const statusPath = path.join(dir, 'data', 'status.json');
+    const status = JSON.parse(fs.readFileSync(statusPath, 'utf8'));
+    status.updatedAt = new Date(Date.now() + 1000).toISOString();
+    fs.writeFileSync(statusPath, JSON.stringify(status), 'utf8');
+
+    await page.waitForFunction(
+      () => document.getElementById('global-status').textContent.includes('새 자료를 반영했습니다'),
+      null,
+      { timeout: 15000 },
+    );
+    const messages = await page.evaluate(() => window.__messages);
+    const failedAt = messages.findIndex((m) => m.includes('자료 1개를 불러오지 못했습니다'));
+    assert.ok(failedAt >= 0, `실패 안내가 먼저 보여야 함: ${JSON.stringify(messages)}`);
+    assert.equal(messages.slice(0, failedAt).some((m) => m.includes('새 자료를 반영했습니다')), false, '실패한 확인에서 반영했다고 하지 않음');
+    assert.ok((counts.get('/data/prespecs.json') || 0) - before >= 2, '실패한 파일을 다음 확인에서 다시 가져와야 함');
+    assert.equal(await page.locator('#list tbody tr.item-row').count(), 2);
+    assert.match(await page.textContent('#keyword-view'), /새키워드시험/, '바뀐 키워드 설정을 반영해야 함');
     assert.deepEqual(pageErrors, []);
   } finally {
     if (browser) await browser.close();

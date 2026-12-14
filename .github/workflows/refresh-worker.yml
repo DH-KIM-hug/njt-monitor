@@ -153,7 +153,8 @@ jobs:
             -H "Content-Type: application/json" --data '{"enabled":true}'
 
           # 5. 응답 확인. 새 주소는 퍼지는 데 1~2분 걸릴 수 있습니다.
-          # 중계의 /health 는 GitHub 토큰으로 이 저장소의 워크플로를 읽을 수 있을 때만 configured=true 입니다.
+          # 중계의 /health 는 토큰이 들어 있고 GitHub가 그 토큰을 거절하지 않으면 configured=true 입니다 (GitHub 쪽 일시 오류도 true).
+          # 실행 요청 권한은 앞의 "GitHub 토큰 권한 확인" 단계에서 확인했습니다.
           url="https://$WORKER_NAME.$sub.workers.dev"
           answered=""
           for attempt in $(seq 1 12); do
@@ -172,7 +173,7 @@ jobs:
             sleep 10
           done
           if [ -n "$answered" ]; then
-            echo "::error::중계는 응답하지만 GitHub 토큰(NJT_DISPATCH_TOKEN)으로 이 저장소의 워크플로를 읽지 못합니다. 토큰의 저장소 범위와 Actions 권한을 확인하세요: $url/health"
+            echo "::error::중계는 응답하지만 GitHub 토큰을 쓸 수 없다고 답합니다. 토큰이 중계에 들어가지 않았거나, GitHub가 토큰을 거절했거나(잘못된 값, 만료, 폐기), 중계의 REPO와 WORKFLOW 설정이 이 저장소와 맞지 않습니다. 시크릿 NJT_DISPATCH_TOKEN 을 확인하고 다시 실행하세요: $url/health"
           else
             echo "::error::중계가 2분 동안 응답하지 않았습니다: $url/health"
           fi

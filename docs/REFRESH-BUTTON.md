@@ -39,9 +39,9 @@
   |---|---|
   | 진행 중 | 30초 |
   | 최근 실행 | 다시 요청할 수 있을 때까지, 길어도 5분 |
-  | 하루 한도 | 한국시간 자정까지, 길어도 1시간 |
+  | 하루 한도 | 한국시간 자정까지, 길어도 1시간. 목록에 아직 없는 요청을 세서 걸렸다면 그 요청의 30분 간격이 끝날 때까지 |
   | 실행을 요청한 직후 | 90초 동안 "진행 중"으로 답함 |
-  | GitHub 오류 | 1분 (토큰 거절은 10분, 호출 한도 초과는 GitHub가 알려 준 시각까지 길어도 1시간) |
+  | GitHub 오류 | 1분. 토큰 거절은 10분, 호출 한도 초과는 GitHub가 알려 준 시각까지(길어도 1시간), 실행 요청의 결과를 모르는 오류(서버 오류, 연결 끊김)는 90초 |
 
 - 요청한 실행이 GitHub 목록에 늦게 나타나도 요청한 시각의 실행으로 셉니다. GitHub가 답하지 않은 요청(서버 오류나 연결 끊김)도 요청한 것으로 셉니다. 화면의 버튼도 누른 뒤 30초 동안 쉽니다.
 - 남는 위험 1: Cloudflare는 요청을 여러 서버에서 나눠 처리하고, 위의 기억은 서버마다 따로입니다. 그래서 서로 다른 서버에 몇 초 안에 함께 들어온 요청은 실행을 여러 개 만들 수 있습니다. 이때 마지막 실행만 남고 나머지는 몇 초 안에 취소되어 수집 전에 멈추며, 하루 횟수에도 들어가지 않습니다.
@@ -99,7 +99,7 @@ GitHub 저장소 → **Settings** → **Secrets and variables** → **Actions** 
 
 ## 운영
 
-- **버튼이 나타나는 조건.** GitHub Pages 실행마다 중계의 상태 확인 주소(`/health`)를 부릅니다. 중계가 응답하고, 중계의 GitHub 토큰으로 이 저장소의 워크플로를 읽을 수 있을 때만 버튼을 켭니다. 확인에 실패하면 그 배포에서는 버튼만 빼고 나머지는 그대로 배포합니다.
+- **버튼이 나타나는 조건.** GitHub Pages 실행마다 중계의 상태 확인 주소(`/health`)를 부릅니다. 중계가 응답하고, 중계에 GitHub 토큰이 들어 있으며 GitHub가 그 토큰을 거절하지 않을 때(만료, 폐기, 잘못된 값이 아닐 때)만 버튼을 켭니다. 토큰의 실행 요청 권한은 중계를 올릴 때(5단계) 확인합니다. 확인에 실패하면 그 배포에서는 버튼만 빼고 나머지는 그대로 배포합니다.
 - **하루 횟수와 간격 바꾸기.** `worker/refresh.mjs`의 `DEFAULTS`(`BUTTON_DAILY_LIMIT` 버튼 하루 횟수, `DAILY_LIMIT` 전체 하루 횟수, `COOLDOWN_MINUTES` 간격)를 고쳐 main에 올리면 중계 배포가 자동으로 다시 실행됩니다. 시험은 횟수를 따로 정해 두고 확인하므로 `DEFAULTS`를 바꿔도 깨지지 않습니다. 이 문서와 README의 숫자는 함께 고칩니다. Cloudflare 대시보드에서 변수를 따로 넣으면 다음 배포 때 지워지므로 코드에서 바꿉니다. 정기 갱신의 상한(버튼을 뺀 8번)은 Claude 예약 작업의 지시문에 있습니다.
 - **GitHub 토큰이 만료되거나 바꿀 때.** 3단계로 새 토큰을 만들어 `NJT_DISPATCH_TOKEN`을 바꾸고, 5단계(중계 올리기)를 다시 실행합니다.
 - **버튼 끄기.** 바로 막으려면 Cloudflare 대시보드에서 `njt-refresh` Worker를 지우거나 GitHub 토큰을 폐기합니다. Worker를 지우면 다음 GitHub Pages 실행부터 버튼이 사라집니다. 토큰을 폐기하면 버튼은 그때부터 "요청하지 못했습니다"를 보여 주고, 중계가 토큰 확인 결과를 10분 동안 기억하므로 길어도 10분 뒤의 GitHub Pages 실행부터 사라집니다. 다시 켜지지 않게 하려면 저장소 시크릿 `CLOUDFLARE_API_TOKEN`도 지웁니다.
@@ -110,7 +110,7 @@ GitHub 저장소 → **Settings** → **Secrets and variables** → **Actions** 
 
 | 메서드와 경로 | 응답 |
 |---|---|
-| `GET /health` | `{ ok: true, configured: boolean }`. `configured`는 GitHub 토큰이 들어 있고 그 토큰으로 이 저장소의 워크플로를 읽을 수 있는지입니다(401, 403, 404면 false). 확인 결과는 10분 동안 기억하고, 알 수 없는 오류(서버 오류, 호출 한도, 연결 오류)는 true로 두고 1분 뒤 다시 확인합니다. |
+| `GET /health` | `{ ok: true, configured: boolean }`. `configured`는 GitHub 토큰이 들어 있고, 이 저장소의 워크플로 정보를 읽을 때 GitHub가 그 토큰을 거절하지 않는지입니다(401, 404, 호출 한도가 아닌 403이면 false). 공개 저장소는 이 읽기를 토큰 권한과 상관없이 허용하므로, 실행 요청 권한까지는 확인하지 않습니다. 결과는 10분 동안 기억하고, 알 수 없는 오류(서버 오류, 호출 한도, 연결 오류)는 true로 두고 1분 뒤 다시 확인합니다. |
 | `OPTIONS /refresh` | 허용한 사이트면 204와 CORS 허용 헤더, 아니면 403 |
 | `POST /refresh` | 허용한 사이트에서 `Content-Type: application/json`으로만 받습니다. 202 `{status:"requested"}`, 409 `{status:"busy"}`, 429 `{status:"recent", minutesAgo, retryAfterMinutes}`(`Retry-After` 헤더 포함), 429 `{status:"limit", scope:"button" 또는 "all", limit}`, 502 `{status:"error"}`, 503 `{status:"not-configured"}`, 403 `{status:"forbidden"}`, 415 `{status:"bad-request"}` |
 
